@@ -61,7 +61,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake git python3 libgtk-3-dev libnss3 libasound2t64
+          sudo apt-get install -y build-essential cmake git python3 libgtk-3-dev libnss3 libasound2
       - name: Check game file
         run: test -f game/index.html || (echo "Missing game/index.html. Add Duck-and-Demolish.html as game/index.html." && exit 1)
       - name: Get official CEF sample project
