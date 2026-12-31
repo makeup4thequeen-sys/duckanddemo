@@ -3755,41 +3755,82 @@ function showAnimPicks(){
   }
 }
 // extra animation files made for the same skeleton (other packs, or one clip per file)
+// Retarget uploaded FBX animation clips onto the currently loaded character.
+// Exact bone names win; otherwise map common Mixamo, ValveBiped and SFM names
+// by body part and side. Uploaded animation files remain the source of motion.
+function animationBoneKey(name){
+  let n=String(name||'').toLowerCase().replace(/mixamorig|valvebiped|bip0?1|bip|armature|skeleton|bone|jnt|joint/g,'');
+  n=n.replace(/[^a-z0-9]/g,'');
+  const side=/(left|_l|^l)/.test(String(name).toLowerCase())?-1:
+    /(right|_r|^r)/.test(String(name).toLowerCase())?1:0;
+  let part='';
+  if(/hips|pelvis|root/.test(n))part='hips';
+  else if(/spine2|spine03|upperchest|chest/.test(n))part='spine2';
+  else if(/spine1|spine02/.test(n))part='spine1';
+  else if(/spine/.test(n))part='spine';
+  else if(/neck/.test(n))part='neck';
+  else if(/head/.test(n))part='head';
+  else if(/left?shoulder|clavicle/.test(n))part='shoulder';
+  else if(/upperarm|arm/.test(n))part='arm';
+  else if(/forearm|lowerarm/.test(n))part='forearm';
+  else if(/hand/.test(n))part='hand';
+  else if(/upleg|thigh|upperleg/.test(n))part='thigh';
+  else if(/leg|calf|shin/.test(n))part='calf';
+  else if(/foot|ankle/.test(n))part='foot';
+  else if(/toe/.test(n))part='toe';
+  return part ? part+side : '';
+}
+function animationBoneMap(source,target){
+  const targets=[];target.traverse(o=>{if(o.isBone)targets.push(o);});
+  const map=new Map(), used=new Set();
+  const byName=new Map(targets.map(b=>[b.name,b]));
+  for(const b of source.children||[]){} // keep this helper independent of loader internals
+  const sourceBones=[];source.traverse(o=>{if(o.isBone)sourceBones.push(o);});
+  for(const sb of sourceBones){
+    let tb=byName.get(sb.name);
+    if(!tb){
+      const key=animationBoneKey(sb.name);
+      const matches=targets.filter(b=>!used.has(b)&&key&&animationBoneKey(b.name)===key);
+      if(matches.length===1)tb=matches[0];
+      else if(matches.length>1)tb=matches.sort((a,b)=>a.name.length-b.name.length)[0];
+    }
+    if(tb&&!used.has(tb)){map.set(sb.name,tb);used.add(tb);}
+  }
+  return map;
+}
 async function addAnimations(files){
-  if (!avatar.model) return toast('Upload a player model first');
-  let added = 0;
-  for (const file of files){
-    try {
-      // copy the data: parsing must not disturb what gets saved
-      const {model:source, clips} = await avatarParse(file.name, (file.data || await file.arrayBuffer()).slice(0), file.files);
-      avatar.mixer?.stopAllAction();
-      const title = file.name.replace(/\.\w+$/, '');
-      for (const clip of clips){
-        // bodies differ in proportion (male and female mannequins): carry over rotations,
-        // and only the hip movement, scaled to this model
-        const tracks = [];
-        for (const t of clip.tracks){
-          const {nodeName, propertyName} = THREE.PropertyBinding.parseTrackName(t.name);
-          const bone = avatar.model.getObjectByName(nodeName);
-          if (!bone || propertyName === 'scale') continue;
-          const track = t.clone();
-          if (propertyName === 'position'){
-            if (!/root|pelvis|hips/i.test(nodeName)) continue;
-            const from = source.getObjectByName(nodeName)?.position.length() || 0;
-            const k = from > 1e-3 ? bone.position.length()/from : 1;
-            track.values = track.values.map(v=>v*k);
+  if(!avatar.model)return toast('Upload a player model first');
+  let added=0, mapped=0;
+  for(const file of files){
+    try{
+      const {model:source,clips}=await avatarParse(file.name,(file.data||await file.arrayBuffer()).slice(0),file.files);
+      const boneMap=animationBoneMap(source,avatar.model);
+      for(const clip of clips){
+        const tracks=[];
+        for(const t of clip.tracks){
+          const parsed=THREE.PropertyBinding.parseTrackName(t.name);
+          const targetBone=boneMap.get(parsed.nodeName)||avatar.model.getObjectByName(parsed.nodeName);
+          if(!targetBone||parsed.propertyName==='scale')continue;
+          const track=t.clone();
+          track.name=track.name.replace(parsed.nodeName,targetBone.name);
+          if(parsed.propertyName==='position'){
+            if(!/root|pelvis|hips/i.test(parsed.nodeName))continue;
+            const from=source.getObjectByName(parsed.nodeName)?.position.length()||0;
+            const k=from>1e-3?targetBone.position.length()/from:1;
+            track.values=track.values.map(v=>v*k);
           }
           tracks.push(track);
         }
-        if (!tracks.length) continue;
-        const copy = clip.clone(); copy.tracks = tracks;
-        if (/mixamo|take ?\d|^animation/i.test(copy.name)) copy.name = title;
-        if (avatar.clips.some(c=>c.name === copy.name)) continue;
-        avatar.clips.push(copy); added++;
+        if(!tracks.length)continue;
+        const copy=clip.clone();copy.tracks=tracks;
+        if(/mixamo|take ?\d|^animation/i.test(copy.name))copy.name=file.name.replace(/\.\w+$/,'');
+        if(avatar.clips.some(c=>c.name===copy.name))continue;
+        avatar.clips.push(copy);added++;mapped+=tracks.length;
       }
-    } catch (err){ console.error(err); }
+    }catch(err){console.error('[Animation retarget]',file.name,err);}
   }
   refreshActions();
+  console.info('[Animation uploader] Retarget result',{added,mapped,targetBones:avatar.model.getObjectByName?avatar.clips.length:0});
   return added;
 }
 $('animBtn').onclick = ()=>$('animFile').click();
@@ -4348,66 +4389,7 @@ async function sfmApplyMaterials(group,mdl,pack){
 // Generate basic humanoid motion for SFM skeletons that have skin weights
 // but no authored animation sequences. This animates existing bones; it does
 // not invent skin weights for a rigid, unrigged mesh.
-function sfmGenerateAnimations(group){
-  const found=[];
-  group.traverse(o=>{if(o.isBone)found.push(o);});
-  const classify=name=>{
-    const n=String(name||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-    const side=/(left|(^|)l(thigh|calf|foot|upperarm|forearm|hand))|bip01l/.test(n)?-1:
-      /(right|(^|)r(thigh|calf|foot|upperarm|forearm|hand))|bip01r/.test(n)?1:0;
-    if(/thigh|upleg|upperleg|femur/.test(n))return {kind:'leg',side:side||1};
-    if(/calf|shin|lowerleg/.test(n))return {kind:'calf',side:side||1};
-    if(/foot|ankle|toe/.test(n))return {kind:'foot',side:side||1};
-    if(/upperarm|clavicle|shoulder/.test(n))return {kind:'arm',side:side||1};
-    if(/forearm|lowerarm|elbow/.test(n))return {kind:'forearm',side:side||1};
-    if(/hand|wrist/.test(n))return {kind:'hand',side:side||1};
-    if(/spine|chest|torso/.test(n))return {kind:'spine',side:0};
-    if(/neck|head/.test(n))return {kind:'head',side:0};
-    if(/hip|pelvis|root/.test(n))return {kind:'hips',side:0};
-    return null;
-  };
-  const bones=found.map(b=>({bone:b,part:classify(b.name)})).filter(x=>x.part);
-  if(bones.length<2)return {clips:[],bones:found.length,recognized:bones.length};
-  const make=(name,duration,pose)=>{
-    const tracks=[];
-    for(const {bone,part} of bones){
-      const {kind,side}=part, base=bone.quaternion.clone();
-      const axis=kind==='spine'||kind==='head'?new THREE.Vector3(0,0,1):new THREE.Vector3(1,0,0);
-      const phase=side<0?0:side>0?Math.PI:0;
-      const times=[0,duration*.25,duration*.5,duration*.75,duration];
-      const values=[];
-      for(let i=0;i<times.length;i++){
-        const t=i/4*Math.PI*2, swing=Math.sin(t+phase);
-        let angle=0;
-        if(pose==='idle'){
-          if(kind==='spine')angle=Math.sin(t)*.018;
-          if(kind==='head')angle=Math.sin(t+.5)*.012;
-        } else if(pose==='walk'||pose==='run'){
-          const amp=pose==='run'?0.72:0.48;
-          if(kind==='leg')angle=swing*amp;
-          if(kind==='calf')angle=Math.max(0,-swing)*amp*.85;
-          if(kind==='foot')angle=Math.max(0,swing)*amp*.18;
-          if(kind==='arm')angle=-swing*amp*.72;
-          if(kind==='forearm')angle=Math.max(0,swing)*amp*.22;
-          if(kind==='spine')angle=Math.sin(t*2)*.035;
-          if(kind==='head')angle=Math.sin(t*2)*.012;
-        } else if(pose==='jump'){
-          if(kind==='leg')angle=-.42;
-          if(kind==='calf')angle=.72;
-          if(kind==='foot')angle=-.22;
-          if(kind==='arm')angle=side===0?-.8:-.95;
-          if(kind==='forearm')angle=-.25;
-          if(kind==='spine')angle=-.08;
-        }
-        const q=base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis,angle));
-        values.push(q.x,q.y,q.z,q.w);
-      }
-      tracks.push(new THREE.QuaternionKeyframeTrack(bone.name+'.quaternion',times,values));
-    }
-    return new THREE.AnimationClip(name,duration,tracks);
-  };
-  return {clips:[make('SFM Generated Idle',2.4,'idle'),make('SFM Generated Walk',.95,'walk'),make('SFM Generated Run',.62,'run'),make('SFM Generated Jump',.8,'jump')],bones:found.length,recognized:bones.length};
-}
+// SFM models use the same uploaded FBX animation library as regular avatars.
 async function sfmBuildAvatar(group,name){
   const stand=new THREE.Group(),inner=new THREE.Group(),root=new THREE.Group();
   // Source Engine uses Z-up; the game and Three.js character space use Y-up.
@@ -4423,15 +4405,7 @@ async function sfmBuildAvatar(group,name){
     for(const m of [].concat(o.material||[]))if(m){m.side=THREE.DoubleSide;m.needsUpdate=true;}
   });
   avatarClear();
-  const generated=sfmGenerateAnimations(group);
-  Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:generated.clips,modelName:name,current:null,air:0,land:0});
-  if(generated.clips.length){
-    avatar.mixer=new THREE.AnimationMixer(group);
-    avatar.actions=buildActions(avatar.mixer,avatar.clips,name);
-    avatar.current=avatar.actions.idle;
-    avatar.current?.play();
-    avatar.mixer.update(0);
-  }
+  Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:[],modelName:name,current:null,air:0,land:0});
   // Automatically keep modular armor/clothing out of the default character,
   // but retain it in the skeleton and wardrobe so it can be enabled later.
   const detected=[];
@@ -4449,10 +4423,9 @@ async function sfmBuildAvatar(group,name){
     console.info('[SFM] Auto-detected modular clothing:',[...new Set(detected)]);
   }
   showAnimPicks();avatarAttach();
-  const status=generated.clips.length?'generated basic idle/walk/run/jump animations':'no compatible humanoid bones found; model remains static';
-  console.info('[SFM] Imported',name,{skinnedMeshes:skinned,bones,recognizedBones:generated.recognized,animations:generated.clips.length,status});
+  console.info('[SFM] Imported',name,{skinnedMeshes:skinned,bones,animations:'use the existing FBX animation uploader'});
   if(!skinned)toast('SFM model has no weighted mesh. It cannot bend until it is rigged.');
-  else if(!generated.clips.length)toast('SFM skeleton found, but its bone names could not be mapped for automatic animation.');
+  else toast('SFM model loaded. Upload your FBX animation files using Add animations.');
 }
 async function sfmLoadRecord(record){
   const files=(record.assets||[]).map(a=>new File([a.data],a.name,{type:a.type||'',lastModified:a.lastModified||Date.now()}));
