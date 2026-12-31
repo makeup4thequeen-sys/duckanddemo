@@ -3804,8 +3804,33 @@ async function avatarUse(name, data, files){
   stand.add(model); inner.add(stand); root.add(inner); root.position.y = -player.height/2; root.rotation.y = Math.PI;
   placeModel(model, stand, inner);
   model.traverse(o=>{ if (o.isMesh){ o.castShadow = o.receiveShadow = true; o.frustumCulled = false; } });
+  // FBX character files often contain separate meshes for armor and clothing.
+  // Detect those parts from mesh, parent and material names so they appear in
+  // the wardrobe and start hidden instead of cluttering the base character.
+  const fbxClothing = [];
+  if (/\\.fbx$/i.test(name)){
+    model.traverse(o=>{
+      if (!o.isMesh) return;
+      const names = [];
+      for (let p=o; p && p !== model; p=p.parent) if (p.name) names.push(p.name);
+      for (const mat of [].concat(o.material || [])) if (mat?.name) names.push(mat.name);
+      const label = o.name && o.name !== 'Mesh' ? o.name : names[0] || 'FBX clothing';
+      const piece = pieceOf(names.join(' ') + ' ' + label);
+      if (!piece) return;
+      const key = label;
+      o.userData.clothing = key;
+      o.userData.fbxClothing = true;
+      fbxClothing.push(key);
+    });
+  }
   avatarClear();
   Object.assign(avatar, {root, stand, inner, mixer, actions, model, clips, modelName:name, current:actions.idle || null, air:0, land:0});
+  if (fbxClothing.length){
+    const saved = outfit();
+    saved.hidden = [...new Set([...(saved.hidden || []), ...fbxClothing])];
+    saveOutfit(saved);
+    console.info('[FBX] Auto-detected modular clothing:', [...new Set(fbxClothing)]);
+  }
   showAnimPicks();
   avatarAttach();
 }
