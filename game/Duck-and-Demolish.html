@@ -4184,57 +4184,130 @@ window.resolveSfmAssetPath = function(path){
   const matches = pack.byName.get(base) || [];
   return matches.length === 1 ? matches[0] : null;
 };
-sfmFolderInput.onchange = async ()=>{
-  const picked = [...sfmFolderInput.files]; sfmFolderInput.value = '';
-  if (!picked.length) return;
-  const byPath = new Map(), byName = new Map(), kinds = {
-    mdl:[], vvd:[], vtx:[], vtf:[], vmt:[], other:[]
-  };
-  const rel = f=>(f.webkitRelativePath || f.name).replace(/\\/g,'/').split('/').slice(1).join('/').toLowerCase() || f.name.toLowerCase();
-  for (const file of picked){
-    const path = rel(file), ext = path.split('/').pop();
-    byPath.set(path, file);
-    const list = byName.get(ext) || []; list.push(file); byName.set(ext,list);
-    if (/\.mdl$/i.test(ext)) kinds.mdl.push(file);
-    else if (/\.vvd$/i.test(ext)) kinds.vvd.push(file);
-    else if (/\.vtx$/i.test(ext)) kinds.vtx.push(file);
-    else if (/\.vtf$/i.test(ext)) kinds.vtf.push(file);
-    else if (/\.vmt$/i.test(ext)) kinds.vmt.push(file);
-    else kinds.other.push(file);
-  }
-  if (!kinds.mdl.length) return toast('This folder has no .MDL model file. SFM model folders need an MDL.');
-  const reports = [];
-  for (const mdl of kinds.mdl){
-    const path = rel(mdl), base = path.replace(/\.mdl$/i,'');
-    const has = suffix=>byPath.has((base+suffix).toLowerCase());
-    const vvd = has('.vvd');
-    const vtx = ['.dx90.vtx','.dx80.vtx','.sw.vtx','.vtx'].find(has);
-    if (!vvd) reports.push(path+': missing matching .VVD');
-    if (!vtx) reports.push(path+': missing matching .VTX (checked DX90, DX80, SW and plain)');
-  }
-  const ambiguous = [...byName].filter(([,files])=>files.length>1).map(([name])=>name);
-  window.sfmFolderAssets = {
-    byPath, byName, kinds,
-    root: picked[0].webkitRelativePath?.split('/')[0] || '',
-    resolve(path){
-      const clean=String(path||'').replace(/\\/g,'/').replace(/^\.?\//,'').toLowerCase();
-      if(byPath.has(clean)) return byPath.get(clean);
-      const candidates=byName.get(clean.split('/').pop())||[];
-      return candidates.length===1?candidates[0]:null;
+async function loadSfmRuntime(){
+  if (window.__sfmRuntime) return window.__sfmRuntime;
+  const root='https://cdn.jsdelivr.net/gh/gkjohnson/source-engine-model-loader@master/src/';
+  const three='https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+  const shim=URL.createObjectURL(new Blob(["import {MeshPhongMaterial} from '"+three+"'; export class VMTLoader { constructor(manager){this.manager=manager;} load(url,onLoad){onLoad(new MeshPhongMaterial({color:0xffffff}));} }"],{type:'text/javascript'}));
+  const source=await (await fetch(root+'SourceModelLoader.js')).text();
+  const patched=source
+    .replace("from './MDLLoader.js'","from '"+root+"MDLLoader.js'")
+    .replace("from './VMTLoader.js'","from '"+shim+"'")
+    .replace("from './VTXLoader.js'","from '"+root+"VTXLoader.js'")
+    .replace("from './VVDLoader.js'","from '"+root+"VVDLoader.js'")
+    .replace("from 'three/examples/jsm/utils/BufferGeometryUtils.js'","from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js'");
+  const moduleUrl=URL.createObjectURL(new Blob([patched],{type:'text/javascript'}));
+  const {SourceModelLoader}=await import(moduleUrl);
+  window.__sfmRuntime={SourceModelLoader,moduleUrl,shim};
+  return window.__sfmRuntime;
+}
+function sfmCleanPath(p){return String(p||'').replace(/\\/g,'/').replace(/^\.?\//,'').replace(/\/+/g,'/').toLowerCase();}
+function sfmResolve(pack,p){
+  const clean=sfmCleanPath(p);
+  if(pack.byPath.has(clean)) return pack.byPath.get(clean);
+  const base=clean.split('/').pop(), hits=pack.byName.get(base)||[];
+  return hits.length===1?hits[0]:null;
+}
+async function sfmVtfTexture(file){
+  const {Vtf}=await import('https://esm.sh/vtf-js@1.3.0');
+  const decoded=await Vtf.decode(await file.arrayBuffer());
+  const image=decoded.body.getImage(0,0,0,0);
+  const pixels=image.convert(Uint8Array);
+  const texture=new THREE.DataTexture(pixels,image.width,image.height,THREE.RGBAFormat);
+  texture.flipY=true; texture.colorSpace=THREE.SRGBColorSpace;
+  texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
+  texture.needsUpdate=true;
+  return texture;
+}
+async function sfmApplyMaterials(group,mdl,pack){
+  const dirs=(mdl.textureDirectories||[]).map(d=>String(d).replace(/\\/g,'/').replace(/^\/+|\/+$/g,''));
+  const names=mdl.textures||[];
+  const cache=new Map();
+  for(const material of (group.userData.materials||[])){
+    if(!material) continue;
+    const matName=String(material.name||'').toLowerCase();
+    let texName=names.find(n=>String(n).toLowerCase()===matName)||names[0];
+    if(!texName) continue;
+    let vmt=null;
+    for(const dir of dirs){
+      vmt=sfmResolve(pack,'materials/'+dir+'/'+texName+'.vmt')||sfmResolve(pack,dir+'/'+texName+'.vmt');
+      if(vmt) break;
     }
-  };
-  const summary = [
-    kinds.mdl.length+' MDL',
-    kinds.vvd.length+' VVD',
-    kinds.vtx.length+' VTX',
-    kinds.vmt.length+' VMT',
-    kinds.vtf.length+' VTF'
-  ].join(' · ');
-  console.info('[SFM folder scan]', summary, {paths:[...byPath.keys()], missing:reports, ambiguousBasenames:ambiguous});
-  const details = reports.length ? ' Missing: '+reports.join('; ') : ' Core MDL/VVD/VTX companions found.';
-  const pathNote = ambiguous.length ? ' '+ambiguous.length+' repeated filenames kept separate by folder path.' : ' Texture paths preserved.';
-  toast('SFM folder detected: '+summary+'.'+details+pathNote);
-  sfmFolderBtn.title = 'Last scan: '+summary+'. Open console for path/companion report.';
+    if(!vmt) vmt=sfmResolve(pack,'materials/'+texName+'.vmt');
+    if(!vmt) continue;
+    const text=await vmt.text();
+    const match=text.match(/"\$basetexture"\s*"([^"]+)"/i);
+    if(!match) continue;
+    const raw=match[1].replace(/\\/g,'/').replace(/^\/+/,'');
+    let vtf=null;
+    for(const dir of dirs){
+      vtf=sfmResolve(pack,'materials/'+dir+'/'+raw+'.vtf')||sfmResolve(pack,'materials/'+raw+'.vtf');
+      if(vtf) break;
+    }
+    if(!vtf) vtf=sfmResolve(pack,'materials/'+raw+'.vtf');
+    if(!vtf) continue;
+    try{
+      if(!cache.has(vtf)) cache.set(vtf,await sfmVtfTexture(vtf));
+      material.map=cache.get(vtf); material.color?.set(0xffffff); material.needsUpdate=true;
+    }catch(err){console.warn('[SFM] VTF decode failed:',vtf.name,err);}
+  }
+}
+async function sfmBuildAvatar(group,name){
+  const stand=new THREE.Group(),inner=new THREE.Group(),root=new THREE.Group();
+  stand.add(group); inner.add(stand); root.add(inner); root.position.y=-player.height/2; root.rotation.y=Math.PI;
+  placeModel(group,stand,inner);
+  group.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;o.frustumCulled=false;}});
+  avatarClear();
+  Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:[],modelName:name,current:null,air:0,land:0});
+  showAnimPicks(); avatarAttach();
+}
+sfmFolderInput.onchange=async()=>{
+  const picked=[...sfmFolderInput.files]; sfmFolderInput.value='';
+  if(!picked.length)return;
+  sfmFolderBtn.disabled=true; sfmFolderBtn.textContent='Loading SFM model…';
+  try{
+    const byPath=new Map(),byName=new Map(),kinds={mdl:[],vvd:[],vtx:[],vtf:[],vmt:[],other:[]};
+    const rel=f=>sfmCleanPath(f.webkitRelativePath||f.name).split('/').slice(1).join('/')||sfmCleanPath(f.name);
+    for(const file of picked){
+      const path=rel(file),base=path.split('/').pop();
+      byPath.set(path,file); const arr=byName.get(base)||[];arr.push(file);byName.set(base,arr);
+      const ext=base.split('.').pop();
+      if(ext==='mdl')kinds.mdl.push(file);else if(ext==='vvd')kinds.vvd.push(file);else if(ext==='vtx')kinds.vtx.push(file);else if(ext==='vtf')kinds.vtf.push(file);else if(ext==='vmt')kinds.vmt.push(file);else kinds.other.push(file);
+    }
+    const pack={byPath,byName,kinds,resolve:p=>sfmResolve({byPath,byName},p)};
+    window.sfmFolderAssets=pack;
+    if(!kinds.mdl.length)throw new Error('No .MDL files found in the selected folder.');
+    const runtime=await loadSfmRuntime();
+    let loaded=0; const failures=[];
+    for(const mdlFile of kinds.mdl){
+      const mdlPath=rel(mdlFile),base=mdlPath.replace(/\.mdl$/i,'');
+      const findSuffix=suffix=>byPath.get((base+suffix).toLowerCase());
+      const vvd=findSuffix('.vvd');
+      const vtx=findSuffix('.dx90.vtx')||findSuffix('.dx80.vtx')||findSuffix('.sw.vtx')||findSuffix('.vtx');
+      if(!vvd||!vtx){failures.push(mdlPath+': missing '+(!vvd?'VVD':'VTX'));continue;}
+      try{
+        const buffers={mdl:await mdlFile.arrayBuffer(),vvd:await vvd.arrayBuffer(),vtx:await vtx.arrayBuffer()};
+        const manager=new THREE.LoadingManager();
+        const urls=new Map();
+        const fakeBase='https://sfm.local/models/'+encodeURIComponent(base.split('/').pop());
+        const bind=(suffix,file)=>{const url=URL.createObjectURL(file);urls.set(fakeBase+suffix,url);return url;};
+        bind('.mdl',mdlFile);bind('.vvd',vvd);bind('.dx90.vtx',vtx);
+        manager.setURLModifier(url=>urls.get(url)||url);
+        const loader=new runtime.SourceModelLoader(manager);
+        const result=await new Promise((resolve,reject)=>loader.load(fakeBase,(value)=>resolve(value),undefined,reject));
+        if(!result.group||!result.group.children.length)throw new Error('Parser returned an empty model.');
+        await sfmApplyMaterials(result.group,result.mdl,pack);
+        await sfmBuildAvatar(result.group,mdlFile.name);
+        loaded++; urls.forEach(URL.revokeObjectURL);
+        console.info('[SFM] Imported',mdlPath,{vertices:result.vvd.attributes.position.count,bodyParts:result.vtx.bodyParts.length});
+        break;
+      }catch(err){console.error('[SFM] Model import failed:',mdlPath,err);failures.push(mdlPath+': '+(err.message||err));}
+    }
+    if(!loaded)throw new Error(failures.join(' | ')||'No compatible model could be loaded.');
+    toast('Imported '+loaded+' Source model. Geometry loaded; VMT base textures decoded when available.');
+    if(failures.length)console.warn('[SFM] Skipped models:',failures);
+  }catch(err){console.error('[SFM import]',err);toast('SFM import failed: '+(err.message||err));}
+  finally{sfmFolderBtn.disabled=false;sfmFolderBtn.textContent='Import SFM model folder';}
 };
 
 setTimeout(showModels, 1500);
