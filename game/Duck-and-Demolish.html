@@ -4220,46 +4220,57 @@ async function sfmVtfTexture(file){
   return texture;
 }
 async function sfmApplyMaterials(group,mdl,pack){
-  const dirs=(mdl.textureDirectories||[]).map(d=>String(d).replace(/\\/g,'/').replace(/^\/+|\/+$/g,''));
-  const names=mdl.textures||[];
-  const cache=new Map();
+  const clean=p=>sfmCleanPath(p).replace(/^materials\//,'').replace(/^\/+|\/+$/g,'');
+  const dirs=(mdl.textureDirectories||[]).map(d=>clean(d)),cache=new Map();
+  const findAsset=candidates=>{
+    for(const candidate of candidates){const hit=sfmResolve(pack,'materials/'+clean(candidate));if(hit)return hit;}
+    return null;
+  };
   for(const material of (group.userData.materials||[])){
-    if(!material) continue;
-    const matName=String(material.name||'').toLowerCase();
-    let texName=names.find(n=>String(n).toLowerCase()===matName)||names[0];
-    if(!texName) continue;
-    let vmt=null;
-    for(const dir of dirs){
-      vmt=sfmResolve(pack,'materials/'+dir+'/'+texName+'.vmt')||sfmResolve(pack,dir+'/'+texName+'.vmt');
-      if(vmt) break;
-    }
-    if(!vmt) vmt=sfmResolve(pack,'materials/'+texName+'.vmt');
-    if(!vmt) continue;
-    const text=await vmt.text();
-    const match=text.match(/"\$basetexture"\s*"([^"]+)"/i);
-    if(!match) continue;
-    const raw=match[1].replace(/\\/g,'/').replace(/^\/+/,'');
-    let vtf=null;
-    for(const dir of dirs){
-      vtf=sfmResolve(pack,'materials/'+dir+'/'+raw+'.vtf')||sfmResolve(pack,'materials/'+raw+'.vtf');
-      if(vtf) break;
-    }
-    if(!vtf) vtf=sfmResolve(pack,'materials/'+raw+'.vtf');
-    if(!vtf) continue;
+    if(!material)continue;
+    const texName=String(material.name||'').replace(/\.vmt$/i,'');
+    if(!texName)continue;
+    const vmtCandidates=[];
+    for(const dir of dirs)vmtCandidates.push(dir+'/'+texName+'.vmt',texName+'.vmt');
+    vmtCandidates.push(texName.split('/').pop()+'.vmt');
+    const vmt=findAsset(vmtCandidates);
+    if(!vmt){console.warn('[SFM] Missing VMT:',texName);continue;}
     try{
-      if(!cache.has(vtf)) cache.set(vtf,await sfmVtfTexture(vtf));
-      material.map=cache.get(vtf); material.color?.set(0xffffff); material.needsUpdate=true;
-    }catch(err){console.warn('[SFM] VTF decode failed:',vtf.name,err);}
+      const source=await vmt.text();
+      const match=source.match(/\$basetexture\s*["']?\s*([^\s"'}]+)/i);
+      if(!match){console.warn('[SFM] VMT has no $basetexture:',vmt.name);continue;}
+      const raw=match[1].replace(/\\/g,'/').replace(/^\/+|\.vtf$/gi,'');
+      const candidates=[];
+      for(const dir of dirs)candidates.push(dir+'/'+raw,raw);
+      candidates.push(raw.split('/').pop());
+      const vtf=findAsset(candidates.map(p=>p+'.vtf'));
+      if(!vtf){console.warn('[SFM] Missing VTF:',raw);continue;}
+      if(!cache.has(vtf))cache.set(vtf,await sfmVtfTexture(vtf));
+      material.map=cache.get(vtf);material.color?.set(0xffffff);
+      material.transparent=/\$translucent\s*["']?\s*["']?1/i.test(source);
+      material.alphaTest=/\$alphatest\s*["']?\s*["']?1/i.test(source)?.5:0;
+      material.side=THREE.DoubleSide;material.needsUpdate=true;
+    }catch(err){console.warn('[SFM] Material failed:',texName,err);}
   }
 }
 async function sfmBuildAvatar(group,name){
   const stand=new THREE.Group(),inner=new THREE.Group(),root=new THREE.Group();
-  stand.add(group); inner.add(stand); root.add(inner); root.position.y=-player.height/2; root.rotation.y=Math.PI;
+  // Source Engine uses Z-up; the game and Three.js character space use Y-up.
+  group.rotation.x=-Math.PI/2;
+  stand.add(group);inner.add(stand);root.add(inner);
+  root.position.y=-player.height/2;root.rotation.y=Math.PI;
   placeModel(group,stand,inner);
-  group.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;o.frustumCulled=false;}});
+  let skinned=0,bones=0;
+  group.traverse(o=>{
+    if(o.isSkinnedMesh){skinned++;o.frustumCulled=false;o.castShadow=o.receiveShadow=true;}
+    if(o.isBone)bones++;
+    if(o.isMesh){o.castShadow=o.receiveShadow=true;o.frustumCulled=false;}
+    for(const m of [].concat(o.material||[]))if(m){m.side=THREE.DoubleSide;m.needsUpdate=true;}
+  });
   avatarClear();
   Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:[],modelName:name,current:null,air:0,land:0});
-  showAnimPicks(); avatarAttach();
+  showAnimPicks();avatarAttach();
+  console.info('[SFM] Imported',name,{skinnedMeshes:skinned,bones,animations:0});
 }
 async function sfmLoadRecord(record){
   const files=(record.assets||[]).map(a=>new File([a.data],a.name,{type:a.type||'',lastModified:a.lastModified||Date.now()}));
