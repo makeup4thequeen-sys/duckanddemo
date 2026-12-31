@@ -23,11 +23,16 @@ jobs:
           if (!(Test-Path "game/Duck-and-Demolish.html") -and !(Test-Path "game/index.html")) { throw "Missing game/Duck-and-Demolish.html or game/index.html." }
       - name: Get official CEF sample project
         run: git clone --depth 1 https://github.com/chromiumembedded/cef-project.git cef-project
-      - name: Install CEF Python helper dependency
+      - name: Skip optional clang-format download
         shell: pwsh
+        working-directory: cef-project
         run: |
-          python -m pip install --upgrade pip six
-          python -c "import six; from six.moves import configparser"
+          $path = "CMakeLists.txt"
+          $content = Get-Content $path -Raw
+          $pattern = '(?s)#\s*Clang-format configuration\..*?#\s*Target configuration\.'
+          $patched = [regex]::Replace($content, $pattern, "# Target configuration.", 1)
+          if ($patched -eq $content) { throw "Could not find the optional clang-format block in CEF CMakeLists.txt." }
+          Set-Content -Path $path -Value $patched -NoNewline
       - name: Configure CEF
         working-directory: cef-project
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
