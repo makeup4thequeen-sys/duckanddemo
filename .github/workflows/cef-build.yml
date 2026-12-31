@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip six
-          python -c "from six.moves import configparser; print(\"Python six dependency is ready\")"
+          python -c "import six; from six.moves import configparser"
       - name: Configure CEF
         working-directory: cef-project
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
