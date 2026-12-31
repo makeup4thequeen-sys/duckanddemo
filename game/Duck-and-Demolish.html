@@ -3934,7 +3934,7 @@ async function useModel(file){
 }
 modelSelect.onchange = async ()=>{
   const name = modelSelect.value;
-  try { const item=name?(await modelList()).find(m=>m.name===name):null; if(item?.type==='sfm'){ await sfmLoadRecord(item); toast(name+': SFM player model loaded'); } else { await useModel(item); toast(name ? name + ': ' + rigReport() : 'Now playing as the bean'); } }
+  try { const item=name?(await modelList()).find(m=>m.name===name):null; if(item?.type==='sfm'){ await sfmLoadRecord(item); await dressUp(); toast(name+': SFM player model loaded'); } else { await useModel(item); toast(name ? name + ': ' + rigReport() : 'Now playing as the bean'); } }
   catch (err){ console.error(err); toast('Could not load that model'); }
   modelSelect.blur(); showModels();
 };
@@ -3985,8 +3985,8 @@ async function wear(file, other){
 }
 // which piece of clothing a file or mesh is, judged by its name
 const PIECES = [['Hood or hat', /hood|helm|\bhats?\b|\bhead ?(gear|wear)/], ['Pauldrons', /pauldron|c[au]+l?dron|shoulder/], ['Bracers', /bracer|vambrace|gauntlet|glove/],
-  ['Belt', /belt/], ['Knee pads', /knee|poleyn/], ['Boots', /boot|shoe|\bfeet\b/], ['Cape', /cape|cloak/], ['Arms', /\barms?\b|sleeve/],
-  ['Legs', /\blegs?\b|pants|trouser|greave/], ['Top', /torso|chest|shirt|tunic|armou?r|\boutfit\b|\b(male|female) \w+ body\b/]];
+  ['Belt', /belt|waist/], ['Knee pads', /knee|poleyn/], ['Boots', /boot|shoe|\bfeet\b/], ['Cape', /cape|cloak/], ['Arms', /\barms?\b|sleeve|forearm|upperarm/],
+  ['Legs', /\blegs?\b|pants|trouser|greave|thigh/], ['Top', /\btop\b|torso|chest|shirt|tunic|armou?r|\boutfit\b|\b(male|female) \w+ body\b/]];
 const plainName = n=>n.replace(/\.\w+$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 const pieceOf = n=>PIECES.find(([, re])=>re.test(plainName(n)))?.[0];
 // split a folder into the body and the clothes: one of each piece, matching the body's male or female
@@ -4195,7 +4195,10 @@ async function loadSfmRuntime(){
     .replace("from './VMTLoader.js'","from '"+shim+"'")
     .replace("from './VTXLoader.js'","from '"+root+"VTXLoader.js'")
     .replace("from './VVDLoader.js'","from '"+root+"VVDLoader.js'")
-    .replace("from 'three/examples/jsm/utils/BufferGeometryUtils.js'","from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js'");
+    .replace("from 'three/examples/jsm/utils/BufferGeometryUtils.js'","from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js'")
+    // Preserve Source model/body-part names on generated meshes. The upstream
+    // loader otherwise drops these labels, making modular armor impossible to identify.
+    .replace("obj.add( mesh );","mesh.name = mdlModel.name || mdlBodyPart.name || 'SFM mesh'; mesh.userData.sfmPartName = mesh.name; obj.add( mesh );");
   const moduleUrl=URL.createObjectURL(new Blob([patched],{type:'text/javascript'}));
   const {SourceModelLoader}=await import(moduleUrl);
   window.__sfmRuntime={SourceModelLoader,moduleUrl,shim};
@@ -4269,6 +4272,22 @@ async function sfmBuildAvatar(group,name){
   });
   avatarClear();
   Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:[],modelName:name,current:null,air:0,land:0});
+  // Automatically keep modular armor/clothing out of the default character,
+  // but retain it in the skeleton and wardrobe so it can be enabled later.
+  const detected=[];
+  group.traverse(o=>{
+    if(!o.isMesh)return;
+    const part=pieceOf(o.userData.sfmPartName||o.name||'');
+    if(part){
+      const key=o.userData.sfmPartName||o.name;
+      o.name=key;o.userData.clothing=key;o.userData.sfmClothing=true;
+      detected.push(key);
+    }
+  });
+  if(detected.length){
+    const saved=outfit();saved.hidden=[...new Set([...(saved.hidden||[]),...detected])];saveOutfit(saved);
+    console.info('[SFM] Auto-detected modular clothing:',[...new Set(detected)]);
+  }
   showAnimPicks();avatarAttach();
   console.info('[SFM] Imported',name,{skinnedMeshes:skinned,bones,animations:0});
 }
