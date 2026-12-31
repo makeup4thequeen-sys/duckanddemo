@@ -3771,8 +3771,8 @@ function animationBoneKey(name){
   else if(/neck/.test(n))part='neck';
   else if(/head/.test(n))part='head';
   else if(/left?shoulder|clavicle/.test(n))part='shoulder';
-  else if(/upperarm|arm/.test(n))part='arm';
   else if(/forearm|lowerarm/.test(n))part='forearm';
+  else if(/upperarm|arm/.test(n))part='arm';
   else if(/hand/.test(n))part='hand';
   else if(/upleg|thigh|upperleg/.test(n))part='thigh';
   else if(/leg|calf|shin/.test(n))part='calf';
@@ -3784,7 +3784,6 @@ function animationBoneMap(source,target){
   const targets=[];target.traverse(o=>{if(o.isBone)targets.push(o);});
   const map=new Map(), used=new Set();
   const byName=new Map(targets.map(b=>[b.name,b]));
-  for(const b of source.children||[]){} // keep this helper independent of loader internals
   const sourceBones=[];source.traverse(o=>{if(o.isBone)sourceBones.push(o);});
   for(const sb of sourceBones){
     let tb=byName.get(sb.name);
@@ -4453,6 +4452,13 @@ async function sfmLoadRecord(record){
     if(!result.group||!result.group.children.length)throw new Error('Source parser returned an empty model.');
     await sfmApplyMaterials(result.group,result.mdl,pack); await sfmBuildAvatar(result.group,record.name);
     await storedPut('player',record); localStorage.removeItem('sandbox.useBean');
+    // Reapply FBX animation files previously uploaded through the animation picker.
+    const savedAnimations=await storedGet('anims')||[];
+    if(savedAnimations.length){
+      const added=await addAnimations(savedAnimations);
+      console.info('[SFM] Reused uploaded FBX animations',{available:savedAnimations.length,added});
+      if(!added)toast('Your uploaded FBX animations did not match this SFM skeleton. Check its bone names.');
+    }
   } finally { urls.forEach(URL.revokeObjectURL); }
 }
 sfmFolderInput.onchange=async()=>{
