@@ -248,9 +248,46 @@ body:not(.fps) #actions,body.cine #actions,body.ult #actions,#actions[hidden]{di
   <div style="font-size:30px;font-weight:800">Duck and Demolish</div>
   <div style="width:min(360px,80vw);height:12px;border:1px solid #4de1ff;border-radius:8px;overflow:hidden"><div id="loadBar" style="height:100%;width:0;background:#4de1ff;transition:width .2s"></div></div>
   <div id="loadText">Downloading the game engine...</div>
+  <div id="preflightStatus" style="font:600 12px system-ui;color:#a9b8ca">Starting startup checks…</div>
+  <div id="startupIssues" hidden style="width:min(620px,90vw);max-height:34vh;overflow:auto;text-align:left;background:#241923;border:1px solid #ff667d;border-radius:10px;padding:12px;color:#ffe7eb;font:12px/1.5 ui-monospace,monospace"></div>
+  <button id="copyStartupReport" hidden style="font:600 13px system-ui;padding:8px 14px;border-radius:8px;border:1px solid #ff9aaa;background:#38212a;color:#fff;cursor:pointer">Copy error report</button>
   <button id="loadPlay" hidden style="font:700 18px system-ui;padding:10px 34px;border-radius:10px;border:0;background:#4de1ff;color:#0b1020;cursor:pointer">Play</button>
 </div>
 <script>
+(function(){
+  const issues=[];
+  const status=document.getElementById('preflightStatus');
+  const panel=document.getElementById('startupIssues');
+  const copy=document.getElementById('copyStartupReport');
+  const add=(kind,message,source,line,column,stack)=>{
+    const item={kind,message:String(message||'Unknown error'),source:source||'',line:line||0,column:column||0,stack:stack||''};
+    issues.push(item);
+    panel.hidden=false; copy.hidden=false;
+    panel.innerHTML=issues.map((x,i)=>'<div style="padding:7px 0;border-bottom:1px solid #56313a"><b style="color:#ff9aaa">['+(i+1)+'] '+x.kind+'</b><br>'+escapeHtml(x.message)+'<br><span style="color:#ffc1cb">'+escapeHtml(x.source||'Unknown file')+(x.line?':'+x.line+(x.column?':'+x.column:''):'')+'</span>'+(x.stack?'<details><summary>Technical details</summary><pre style="white-space:pre-wrap">'+escapeHtml(x.stack)+'</pre></details>':'')+'</div>').join('');
+    status.textContent='⚠ '+issues.length+' issue(s) detected. Review before playing.';
+    status.style.color='#ff9aaa';
+  };
+  const escapeHtml=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  window.__duckDiagnostics={issues,add};
+  window.addEventListener('error',e=>{
+    if(e.target && e.target!==window){add('Resource error','Failed to load '+(e.target.src||e.target.href||e.target.tagName),'',0,0);return;}
+    add('JavaScript error',e.message,e.filename,e.lineno,e.colno,e.error?.stack);
+  },true);
+  window.addEventListener('unhandledrejection',e=>{
+    const r=e.reason; add('Unhandled promise rejection',r?.message||String(r),'',0,0,r?.stack);
+  });
+  copy.addEventListener('click',()=>{
+    const report=issues.map((x,i)=>(i+1)+'. '+x.kind+': '+x.message+'\nFile: '+(x.source||'unknown')+' Line: '+x.line+' Column: '+x.column+'\n'+x.stack).join('\n\n');
+    if(navigator.clipboard?.writeText) navigator.clipboard.writeText('Duck and Demolish diagnostic report\n'+report).then(()=>{copy.textContent='Copied';},()=>{copy.textContent='Copy failed';});
+    else {const t=document.createElement('textarea');t.value=report;document.body.append(t);t.select();try{document.execCommand('copy');copy.textContent='Copied';}catch{}t.remove();}
+  });
+  const ids=[...document.querySelectorAll('[id]')].map(x=>x.id);
+  const duplicates=ids.filter((id,i)=>ids.indexOf(id)!==i);
+  if(duplicates.length) add('HTML preflight','Duplicate element IDs: '+[...new Set(duplicates)].join(', '),'Duck-and-Demolish.html',0,0);
+  else status.textContent='✓ HTML structure check passed. Watching JavaScript and loading errors…';
+  status.style.color=duplicates.length?'#ff9aaa':'#9de7bd';
+  window.addEventListener('load',()=>{if(!issues.length)status.textContent='✓ No startup errors detected. Runtime monitoring is active.';});
+})();
 // if something never arrives (no internet, a script error), still offer a way in
 setTimeout(function(){ var b = document.getElementById('loadPlay'); if (!b || !b.hidden) return; document.getElementById('loadText').textContent = 'This is taking a while. Check your internet, or start anyway.'; b.textContent = 'Start anyway'; b.hidden = false; b.onclick = function(){ document.getElementById('loader').remove(); }; }, 45000);
 </script>
