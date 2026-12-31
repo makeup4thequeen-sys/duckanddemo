@@ -4162,6 +4162,81 @@ folderInput.onchange = async ()=>{
   } catch (err){ console.error(err); toast('Could not load that folder'); }
   showModels();
 };
+
+/* Source Filmmaker folder detector. Keep full relative paths: Source materials often
+   contain repeated names in different folders, so basename-only lookup is unsafe. */
+const sfmFolderInput = Object.assign(document.createElement('input'), {
+  type:'file', hidden:true, multiple:true, webkitdirectory:true
+});
+const sfmFolderBtn = Object.assign(document.createElement('button'), {
+  textContent:'Import SFM model folder',
+  title:'Detect Source Engine MDL, VVD, VTX, VTF and VMT files'
+});
+sfmFolderBtn.onclick = ()=>sfmFolderInput.click();
+folderBtn.after(sfmFolderBtn, sfmFolderInput);
+window.sfmFolderAssets = null;
+window.resolveSfmAssetPath = function(path){
+  const pack = window.sfmFolderAssets;
+  if (!pack) return null;
+  const clean = String(path || '').replace(/\\/g,'/').replace(/^\.?\//,'').toLowerCase();
+  if (pack.byPath.has(clean)) return pack.byPath.get(clean);
+  const base = clean.split('/').pop();
+  const matches = pack.byName.get(base) || [];
+  return matches.length === 1 ? matches[0] : null;
+};
+sfmFolderInput.onchange = async ()=>{
+  const picked = [...sfmFolderInput.files]; sfmFolderInput.value = '';
+  if (!picked.length) return;
+  const byPath = new Map(), byName = new Map(), kinds = {
+    mdl:[], vvd:[], vtx:[], vtf:[], vmt:[], other:[]
+  };
+  const rel = f=>(f.webkitRelativePath || f.name).replace(/\\/g,'/').split('/').slice(1).join('/').toLowerCase() || f.name.toLowerCase();
+  for (const file of picked){
+    const path = rel(file), ext = path.split('/').pop();
+    byPath.set(path, file);
+    const list = byName.get(ext) || []; list.push(file); byName.set(ext,list);
+    if (/\.mdl$/i.test(ext)) kinds.mdl.push(file);
+    else if (/\.vvd$/i.test(ext)) kinds.vvd.push(file);
+    else if (/\.vtx$/i.test(ext)) kinds.vtx.push(file);
+    else if (/\.vtf$/i.test(ext)) kinds.vtf.push(file);
+    else if (/\.vmt$/i.test(ext)) kinds.vmt.push(file);
+    else kinds.other.push(file);
+  }
+  if (!kinds.mdl.length) return toast('This folder has no .MDL model file. SFM model folders need an MDL.');
+  const reports = [];
+  for (const mdl of kinds.mdl){
+    const path = rel(mdl), base = path.replace(/\.mdl$/i,'');
+    const has = suffix=>byPath.has((base+suffix).toLowerCase());
+    const vvd = has('.vvd');
+    const vtx = ['.dx90.vtx','.dx80.vtx','.sw.vtx','.vtx'].find(has);
+    if (!vvd) reports.push(path+': missing matching .VVD');
+    if (!vtx) reports.push(path+': missing matching .VTX (checked DX90, DX80, SW and plain)');
+  }
+  const ambiguous = [...byName].filter(([,files])=>files.length>1).map(([name])=>name);
+  window.sfmFolderAssets = {
+    byPath, byName, kinds,
+    root: picked[0].webkitRelativePath?.split('/')[0] || '',
+    resolve(path){
+      const clean=String(path||'').replace(/\\/g,'/').replace(/^\.?\//,'').toLowerCase();
+      if(byPath.has(clean)) return byPath.get(clean);
+      const candidates=byName.get(clean.split('/').pop())||[];
+      return candidates.length===1?candidates[0]:null;
+    }
+  };
+  const summary = [
+    kinds.mdl.length+' MDL',
+    kinds.vvd.length+' VVD',
+    kinds.vtx.length+' VTX',
+    kinds.vmt.length+' VMT',
+    kinds.vtf.length+' VTF'
+  ].join(' · ');
+  console.info('[SFM folder scan]', summary, {paths:[...byPath.keys()], missing:reports, ambiguousBasenames:ambiguous});
+  const details = reports.length ? ' Missing: '+reports.join('; ') : ' Core MDL/VVD/VTX companions found.';
+  const pathNote = ambiguous.length ? ' '+ambiguous.length+' repeated filenames kept separate by folder path.' : ' Texture paths preserved.';
+  toast('SFM folder detected: '+summary+'.'+details+pathNote);
+  sfmFolderBtn.title = 'Last scan: '+summary+'. Open console for path/companion report.';
+};
+
 setTimeout(showModels, 1500);
 // a model built into this file by the "Add model to game" tool, used when nothing has been uploaded
 function bundledAvatar(){
