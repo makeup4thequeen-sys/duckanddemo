@@ -50,12 +50,42 @@ jobs:
           Copy-Item game "$out/game" -Recurse -Force
           if (Test-Path "$out/game/Duck-and-Demolish.html") { Copy-Item "$out/game/Duck-and-Demolish.html" "$out/game/index.html" -Force }
           @'
-          @echo off
-          setlocal
-          set "ROOT=%~dp0"
-          for %%I in ("%ROOT%game\index.html") do set "GAME=%%~fI"
-          "%ROOT%cef\cefsimple.exe" "--url=file:///%GAME:\=/%" %*
-          '@ | Set-Content "$out/Launch Duck and Demolish.bat" -Encoding ASCII
+          using System;
+          using System.Diagnostics;
+          using System.IO;
+
+          internal static class DuckAndDemolishLauncher
+          {
+              [STAThread]
+              private static void Main(string[] args)
+              {
+                  string root = AppDomain.CurrentDomain.BaseDirectory;
+                  string cefExe = Path.Combine(root, "cef", "cefsimple.exe");
+                  string gameFile = Path.Combine(root, "game", "index.html");
+                  if (!File.Exists(cefExe) || !File.Exists(gameFile))
+                  {
+                      System.Windows.Forms.MessageBox.Show(
+                          "The game files are missing. Keep this EXE beside the cef and game folders.",
+                          "Duck and Demolish", System.Windows.Forms.MessageBoxButtons.OK,
+                          System.Windows.Forms.MessageBoxIcon.Error);
+                      return;
+                  }
+                  string url = new Uri(gameFile).AbsoluteUri;
+                  string extra = args.Length == 0 ? "" : " " + String.Join(" ", args);
+                  var start = new ProcessStartInfo();
+                  start.FileName = cefExe;
+                  start.WorkingDirectory = Path.GetDirectoryName(cefExe);
+                  start.Arguments = "\\\"--url=" + url + "\\\"" + extra;
+                  start.UseShellExecute = false;
+                  Process.Start(start);
+              }
+          }
+          '@ | Set-Content "$env:RUNNER_TEMP/Launcher.cs" -Encoding UTF8
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          if (!(Test-Path $csc)) { throw "Windows C# compiler not found at $csc" }
+          & $csc /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /out:"$out/Duck and Demolish.exe" "$env:RUNNER_TEMP/Launcher.cs"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile Duck and Demolish.exe" }
+          if (!(Test-Path "$out/Duck and Demolish.exe")) { throw "EXE launcher was not produced." }
           if (!(Test-Path "$out/cef/cefsimple.exe")) { throw "Packaged CEF executable missing." }
           if (!(Test-Path "$out/game/index.html")) { throw "Packaged game index missing." }
       - uses: actions/upload-artifact@v4
