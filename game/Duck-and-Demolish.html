@@ -269,6 +269,20 @@ body:not(.fps) #actions,body.cine #actions,body.ult #actions,#actions[hidden]{di
   };
   const escapeHtml=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   window.__duckDiagnostics={issues,add};
+  const dock=document.createElement('button');
+  dock.textContent='⚠ Diagnostics'; dock.hidden=true;
+  dock.style.cssText='position:fixed;right:12px;bottom:58px;z-index:9998;padding:9px 13px;border:1px solid #ff667d;border-radius:9px;background:#281820;color:#ffe7eb;font:700 12px system-ui;cursor:pointer';
+  const detail=document.createElement('div');
+  detail.hidden=true; detail.style.cssText='position:fixed;inset:8% 5%;z-index:9999;overflow:auto;padding:18px;background:#151923;color:#f1f4fa;border:1px solid #ff667d;border-radius:14px;box-shadow:0 12px 50px #000c;font:13px/1.5 system-ui';
+  detail.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><b>Game diagnostics</b><button id="diagClose" style="padding:7px 12px">Close</button></div><p>Errors caught while the game is running.</p><div id="diagLive"></div>';
+  document.body.append(dock,detail);
+  dock.addEventListener('click',()=>{detail.hidden=false;});
+  detail.querySelector('#diagClose').addEventListener('click',()=>{detail.hidden=true;});
+  const oldAdd=window.__duckDiagnostics.add;
+  window.__duckDiagnostics.add=(...args)=>{
+    oldAdd(...args); dock.hidden=false;
+    detail.querySelector('#diagLive').innerHTML=issues.map((x,i)=>'<p style="border-bottom:1px solid #424956;padding:8px 0"><b style="color:#ff9aaa">'+(i+1)+'. '+escapeHtml(x.kind)+'</b><br>'+escapeHtml(x.message)+'<br><code>'+escapeHtml(x.source||'Unknown file')+(x.line?':'+x.line+(x.column?':'+x.column:''):'')+'</code>'+(x.stack?'<details><summary>Stack trace</summary><pre style="white-space:pre-wrap">'+escapeHtml(x.stack)+'</pre></details>':'')+'</p>').join('');
+  };
   window.addEventListener('error',e=>{
     if(e.target && e.target!==window){add('Resource error','Failed to load '+(e.target.src||e.target.href||e.target.tagName),'',0,0);return;}
     add('JavaScript error',e.message,e.filename,e.lineno,e.colno,e.error?.stack);
@@ -5239,6 +5253,8 @@ const reported = new Set();
 function report(err){
   console.error(err);
   const msg = String(err?.message || err);
+  const match = String(err?.stack||'').match(/(?:\\(|@)([^()\\n]+):(\\d+):(\\d+)/);
+  window.__duckDiagnostics?.add?.('Game loop error',msg,match?.[1]||'',+(match?.[2]||0),+(match?.[3]||0),err?.stack||'');
   if (!reported.has(msg)){ reported.add(msg); toast('Error (the game keeps running): ' + msg.slice(0,90)); }
 }
 function frame(now){
