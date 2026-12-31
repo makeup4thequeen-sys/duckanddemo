@@ -300,7 +300,24 @@ body:not(.fps) #actions,body.cine #actions,body.ult #actions,#actions[hidden]{di
   if(duplicates.length) add('HTML preflight','Duplicate element IDs: '+[...new Set(duplicates)].join(', '),'Duck-and-Demolish.html',0,0);
   else status.textContent='✓ HTML structure check passed. Watching JavaScript and loading errors…';
   status.style.color=duplicates.length?'#ff9aaa':'#9de7bd';
-  window.addEventListener('load',()=>{if(!issues.length)status.textContent='✓ No startup errors detected. Runtime monitoring is active.';});
+  document.addEventListener('DOMContentLoaded',async()=>{
+    try{
+      const moduleScript=document.querySelector('script[type="module"]');
+      if(!moduleScript) throw new Error('Main game module was not found in the page.');
+      status.textContent='Scanning game JavaScript for syntax errors…';
+      const {Parser}=await import('https://cdn.jsdelivr.net/npm/acorn@8.15.0/dist/acorn.mjs');
+      try{
+        Parser.parse(moduleScript.textContent,{ecmaVersion:'latest',sourceType:'module'});
+        if(!issues.length){status.textContent='✓ JavaScript syntax check passed. Runtime monitoring is active.';status.style.color='#9de7bd';}
+      }catch(err){
+        add('JavaScript syntax error',err.message,'Duck-and-Demolish.html',err.loc?.line||0,(err.loc?.column??-1)+1,err.stack||'');
+      }
+    }catch(err){
+      if(!issues.length)status.textContent='⚠ Static syntax scan unavailable; runtime error monitoring is still active.';
+      console.warn('[Diagnostics] Static scan unavailable:',err);
+    }
+  });
+  window.addEventListener('load',()=>{if(!issues.length)status.textContent='✓ Startup checks complete. Runtime monitoring is active.';});
 })();
 // if something never arrives (no internet, a script error), still offer a way in
 setTimeout(function(){ var b = document.getElementById('loadPlay'); if (!b || !b.hidden) return; document.getElementById('loadText').textContent = 'This is taking a while. Check your internet, or start anyway.'; b.textContent = 'Start anyway'; b.hidden = false; b.onclick = function(){ document.getElementById('loader').remove(); }; }, 45000);
