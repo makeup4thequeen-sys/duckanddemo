@@ -4198,7 +4198,7 @@ async function loadSfmRuntime(){
     .replace("from 'three/examples/jsm/utils/BufferGeometryUtils.js'","from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js'")
     // Preserve Source model/body-part names on generated meshes. The upstream
     // loader otherwise drops these labels, making modular armor impossible to identify.
-    .replace("obj.add( mesh );","mesh.name = mdlModel.name || mdlBodyPart.name || 'SFM mesh'; mesh.userData.sfmPartName = mesh.name; obj.add( mesh );");
+    .replace("obj.add( mesh );","mesh.name = [mdlBodyPart.name, mdlModel.name].filter(Boolean).join(' ' ) || 'SFM mesh'; mesh.userData.sfmPartName = mesh.name; obj.add( mesh );");
   const moduleUrl=URL.createObjectURL(new Blob([patched],{type:'text/javascript'}));
   const {SourceModelLoader}=await import(moduleUrl);
   window.__sfmRuntime={SourceModelLoader,moduleUrl,shim};
