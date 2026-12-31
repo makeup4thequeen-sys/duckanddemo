@@ -1882,7 +1882,7 @@ const SHAPES = {
   ice:'Ice', wheel:'Wheel', cone:'Cone', anvil:'Anvil', jelly:'Jelly',
   present:'Present', magnet:'Magnet', thruster:'Thruster', crate:'Crate',
   barrel:'Barrel', ramp:'Ramp', beach:'Beachball', blade:'Blade', hover:'Hover',
-  challenger:'Challenger'
+  challenger:'Challenger', didiCamel:'Didi Camel'
 };
 let tool='grab', shapeKind='box', paused=false;
 function markPressed(sel, test){ document.querySelectorAll(sel).forEach(b=>b.setAttribute('aria-pressed',test(b))); }
@@ -2838,6 +2838,49 @@ function spawnOneAt(p, s){
     it.mesh.material.emissiveIntensity = 0.7;
     it.body.allowSleep = false;
     it.body.linearDamping = 0.4;
+  }
+  else if (shapeKind==='didiCamel'){
+    const it = add(
+      new CANNON.Box(new CANNON.Vec3(0.78*s, 0.52*s, 0.42*s)),
+      new THREE.BoxGeometry(1.56*s, 1.04*s, 0.84*s),
+      up(0.55),
+      {mass: 9*s*s*s, col:0x888888, material:plasticMat, matKind:'plastic', look:'plastic'}
+    );
+    it.mesh.material.transparent = true;
+    it.mesh.material.opacity = 0;
+    it.mesh.material.depthWrite = false;
+    const gray = new THREE.MeshStandardMaterial({color:0x888888, roughness:0.82});
+    const grayLight = new THREE.MeshStandardMaterial({color:0x969696, roughness:0.8});
+    const dark = new THREE.MeshStandardMaterial({color:0x171717, roughness:0.38});
+    const bone = new THREE.MeshStandardMaterial({color:0xd0d0c8, roughness:0.72});
+    const sphere = new THREE.SphereGeometry(1, 18, 14);
+    const part = (mat,x,y,z,sx,sy,sz,geo=sphere)=>{
+      const m = new THREE.Mesh(geo,mat);
+      m.position.set(x*s,y*s,z*s); m.scale.set(sx*s,sy*s,sz*s);
+      m.castShadow = true; m.receiveShadow = true; m.raycast = ()=>{};
+      it.mesh.add(m); return m;
+    };
+    // Rounded gray camel body and its single hump.
+    part(gray,0,0.12,0,0.82,0.43,0.43);
+    part(grayLight,-0.12,0.51,-0.02,0.34,0.38,0.34);
+    // Long raised neck and skull-like head.
+    part(gray,0.53,0.43,0.03,0.19,0.49,0.2);
+    part(bone,0.62,0.83,0.08,0.27,0.25,0.25);
+    part(bone,0.82,0.73,0.1,0.22,0.12,0.18);
+    // Solid, opaque black eyes on both sides of the skull.
+    part(dark,0.72,0.89,0.295,0.075,0.075,0.035);
+    part(dark,0.72,0.89,-0.135,0.075,0.075,0.035);
+    // Four sturdy legs, slightly splayed, with dark hooves.
+    for (const x of [-0.48,0.48]) for (const z of [-0.25,0.25]) {
+      part(gray,x,-0.42,z,0.105,0.34,0.105);
+      part(dark,x,-0.72,z,0.12,0.075,0.12);
+    }
+    // Short tail.
+    const tail = part(gray,-0.83,0.22,0,0.22,0.055,0.055);
+    tail.rotation.z = -0.45;
+    it.didiCamel = true;
+    it.body.angularDamping = 0.42;
+    it.body.linearDamping = 0.08;
   }
   else if (shapeKind==='challenger'){
     challengerRagdoll(up(2), s);
