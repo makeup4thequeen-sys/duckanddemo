@@ -1274,6 +1274,23 @@ function impact(it, e){
   if (v > 7 && it.doll?.challenger) voice('grab', 1.2, 900, .1);
   if (it.doll && e.body.item?.cannon) cannonHitSound();
   if (it.doll){
+    const d=it.doll, partIndex=d.parts.indexOf(it);
+    if (!d.dead){
+      if (it.head && v >= 5){
+        d.headHits=(d.headHits||0)+1;
+        d.injuries.push({name:v>=14?'Severe head trauma':'Head impact',severity:v>=14?'Severe':'Moderate',time:performance.now()});
+        d.health=Math.max(0,d.health-(v>=14?18:8));
+        d.emotion=d.headHits>=3?'confused':'afraid';
+        if (d.headHits>=5 || d.health<=0){ d.dead=true; d.deathCause='Repeated head trauma'; d.emotion='unconscious'; }
+      } else if (v>=7){
+        const severity=v>=18?'Severe':v>=11?'Moderate':'Minor';
+        const name=it.leg?'Leg injury':it.arm?'Arm injury':'Torso trauma';
+        d.injuries.push({name,severity,time:performance.now()});
+        d.health=Math.max(0,d.health-(v>=18?20:v>=11?11:4));
+        if (v>=11){ d.bloodLoss=Math.min(100,d.bloodLoss+(v>=20?2.8:1.2)); d.emotion='pain'; }
+        if (d.health<=0){ d.dead=true; d.deathCause='Critical physical trauma'; d.emotion='unconscious'; }
+      }
+    }
     // limp earlier; heavy gore bleeds on moderate hits, gushes on hard ones
     if (v > (ultraGore ? 3.5 : heavyGore ? 5 : 8)) it.doll.limp = ultraGore ? 5 : heavyGore ? 3.5 : 2.5;
     if (ultraGore || heavyGore){
@@ -1616,13 +1633,71 @@ function ragdoll(p,s=1){
     joint(torso,ua,y(side*.52,.52,0)); joint(ua,la,y(side*.56,-.1,0));
     joint(torso,ul,y(side*.22,-.57,0)); joint(ul,ll,y(side*.22,-1.27,0));
   }
-  const doll = {torso, s, parts:items.slice(first), limp:.4, strength:0};
+  const doll = {torso, s, parts:items.slice(first), limp:.4, strength:0, health:100, blood:100, bloodLoss:0, headHits:0, injuries:[], emotion:'calm', dead:false, deathCause:'', face:null};
+  // Simple readable face: eyes, brows and a mouth attached to the head.
+  const face = new THREE.Group(); face.position.set(0,0,.315*s); head.mesh.add(face);
+  const eyeMat = new THREE.MeshStandardMaterial({color:0x17131a, roughness:.8});
+  const whiteMat = new THREE.MeshStandardMaterial({color:0xffffff, roughness:.7});
+  const eyes=[];
+  for (const x of [-.105,.105]){
+    const white=new THREE.Mesh(new THREE.SphereGeometry(.052*s,10,8),whiteMat); white.position.set(x*s,.055*s,.008*s); face.add(white);
+    const pupil=new THREE.Mesh(new THREE.SphereGeometry(.027*s,8,6),eyeMat); pupil.position.set(x*s,.055*s,.052*s); face.add(pupil); eyes.push(pupil);
+    const brow=new THREE.Mesh(new THREE.BoxGeometry(.105*s,.018*s,.018*s),eyeMat); brow.position.set(x*s,.125*s,.012*s); face.add(brow);
+  }
+  const mouthMat=new THREE.MeshStandardMaterial({color:0x542b32, roughness:.9});
+  const mouth=new THREE.Mesh(new THREE.TorusGeometry(.052*s,.012*s,6,16,Math.PI),mouthMat);
+  mouth.position.set(0,-.075*s,.025*s); mouth.rotation.z=Math.PI; face.add(mouth);
+  doll.face={face,eyes,mouth,brows:face.children.filter((o,i)=>i===2||i===5)};
   head.head = true; [3,7].forEach(i=>doll.parts[i].arm = true); [4,5,8,9].forEach(i=>doll.parts[i].leg = true);
   // sleeping parts don't wake their neighbours, which left dolls stuck to the floor
   doll.parts.forEach(i=>{ i.body.allowSleep = false; i.doll = doll; });
   dolls.push(doll);
   return doll;
 }
+let inspectedDoll=null;
+function medicalEmotion(d){
+  if(d.dead) return 'DECEASED';
+  if(d.bloodLoss>55) return 'PANICKED';
+  if(d.headHits>=3) return 'CONFUSED';
+  return String(d.emotion||'calm').toUpperCase();
+}
+function updateMedical(dt){
+  for(const d of dolls){
+    if(d.dead) continue;
+    if(d.bloodLoss>0){
+      d.bloodLoss=Math.min(100,d.bloodLoss+dt*.65);
+      d.blood=Math.max(0,100-d.bloodLoss);
+      if(d.bloodLoss>=100 || d.blood<=0){
+        d.dead=true; d.deathCause='Fatal blood loss'; d.emotion='unconscious';
+        d.injuries.push({name:'Fatal blood loss',severity:'Critical',time:performance.now()});
+      }
+    }
+    if(d.face){
+      const mood=medicalEmotion(d);
+      const f=d.face;
+      f.mouth.scale.y=mood==='AFRAID'||mood==='PANICKED'||mood==='CONFUSED'?1.5:mood==='PAIN'?1.25:mood==='DECEASED'?0.45:1;
+      f.mouth.rotation.z=mood==='DECEASED'?0:Math.PI;
+      f.eyes.forEach(e=>{e.scale.y=mood==='DECEASED'?.18:mood==='AFRAID'||mood==='PANICKED'?1.3:1;});
+    }
+  }
+  if(inspectedDoll && !dolls.includes(inspectedDoll)) closeMedical();
+  else if(inspectedDoll) renderMedical();
+}
+function ensureMedicalUI(){
+  if(document.getElementById('medicalProfiler')) return;
+  const style=document.createElement('style');
+  style.textContent='#medicalProfiler{position:fixed;right:16px;top:76px;width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 100px);overflow:auto;z-index:10000;background:rgba(12,17,27,.96);color:#edf4ff;border:1px solid #53677f;border-radius:12px;padding:14px;font:13px/1.45 system-ui;box-shadow:0 12px 40px #0009}#medicalProfiler h3{margin:0 0 8px;font-size:17px}#medicalProfiler .medrow{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #ffffff18}#medicalProfiler .medbar{height:7px;background:#394353;border-radius:8px;overflow:hidden;margin:4px 0 9px}#medicalProfiler .medbar i{display:block;height:100%;background:#52d68a}#medicalProfiler button{float:right;background:#34445b;color:white;border:0;border-radius:6px;padding:5px 9px;cursor:pointer}#medicalProfiler .bad{color:#ff8585}';
+  document.head.append(style);
+  const panel=document.createElement('section'); panel.id='medicalProfiler'; panel.hidden=true; document.body.append(panel);
+}
+function closeMedical(){const p=document.getElementById('medicalProfiler');if(p)p.hidden=true;inspectedDoll=null;}
+function renderMedical(){
+  ensureMedicalUI(); const d=inspectedDoll,p=document.getElementById('medicalProfiler'); if(!d||!p)return;
+  const injury=d.injuries.slice(-8).reverse().map(x=>'<div class="medrow"><span>'+x.name+'</span><b class="'+(x.severity==='Critical'||x.severity==='Severe'?'bad':'')+'">'+x.severity+'</b></div>').join('')||'<div class="medrow">No recorded injuries</div>';
+  p.innerHTML='<button id="medClose">Close</button><h3>Ragdoll Medical Profiler</h3><div class="medrow"><b>Condition</b><b class="'+(d.dead?'bad':'')+'">'+(d.dead?'DECEASED':d.health<35?'CRITICAL':d.health<75?'INJURED':'STABLE')+'</b></div><div class="medrow"><span>Health</span><b>'+Math.round(d.health)+'/100</b></div><div class="medbar"><i style="width:'+d.health+'%"></i></div><div class="medrow"><span>Blood volume</span><b>'+Math.round(d.blood)+'/100</b></div><div class="medbar"><i style="width:'+d.blood+'%;background:#d94b59"></i></div><div class="medrow"><span>Blood loss</span><b>'+Math.round(d.bloodLoss)+'%</b></div><div class="medrow"><span>Head impacts</span><b>'+d.headHits+'</b></div><div class="medrow"><span>Emotion</span><b>'+medicalEmotion(d)+'</b></div><div class="medrow"><span>Cause of death</span><b>'+(d.deathCause||'—')+'</b></div><h3 style="margin-top:12px">Injury history</h3>'+injury;
+  p.querySelector('#medClose').onclick=closeMedical; p.hidden=false;
+}
+function inspectRagdoll(d){inspectedDoll=d;renderMedical();}
 // Spawnable challenger: a blue ragdoll with a glowing visor, with voice lines
 function challengerRagdoll(p, s=1){
   const d = ragdoll(p, s);
@@ -3224,6 +3299,7 @@ cv.addEventListener('pointerdown',e=>{
   if (pointers.size>1){ release(); mode='pinch'; return; }
   start={x:e.clientX,y:e.clientY};
   setRay(e);
+  if (e.button===2){ const hit=pick(); if(hit?.it?.doll){ inspectRagdoll(hit.it.doll); mode='inspect'; return; } }
   if (tool==='slash' && !fpsMode){ mode='slash'; swipe={x:e.clientX, y:e.clientY, done:new Set(), moved:false, t:performance.now(), speed:8, dx:1, dy:0}; return; }
 
   if (fpsMode){
@@ -3265,6 +3341,7 @@ cv.addEventListener('pointerdown',e=>{
     } else mode='orbit';
   }
 });
+cv.addEventListener('dblclick',e=>{ setRay(e); const hit=pick(); if(hit?.it?.doll) inspectRagdoll(hit.it.doll); });
 cv.addEventListener('pointermove',e=>{
   const p=pointers.get(e.pointerId); if(!p) return;
   const dx=e.clientX-p.x, dy=e.clientY-p.y;
@@ -5151,6 +5228,7 @@ function runFrame(now){
       forces();
       balance(STEP);
       combat(STEP);
+      updateMedical(STEP);
       updatePlayer(STEP);
       world.step(STEP); acc-=STEP; n++;
     }
