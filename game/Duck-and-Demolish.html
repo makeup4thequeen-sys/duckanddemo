@@ -2843,7 +2843,7 @@ function spawnOneAt(p, s){
     const it = add(
       new CANNON.Box(new CANNON.Vec3(0.78*s, 0.52*s, 0.42*s)),
       new THREE.BoxGeometry(1.56*s, 1.04*s, 0.84*s),
-      up(0.55),
+      V(p.x, p.y + 0.78*s, p.z),
       {mass: 9*s*s*s, col:0x888888, material:plasticMat, matKind:'plastic', look:'plastic'}
     );
     it.mesh.material.transparent = true;
