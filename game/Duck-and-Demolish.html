@@ -4345,6 +4345,69 @@ async function sfmApplyMaterials(group,mdl,pack){
   }
   console.info('[SFM] Material scan complete',{materials:materials.size,applied,missingVmt,missingVtf,vmtFiles:pack.kinds.vmt.length,vtfFiles:pack.kinds.vtf.length});
 }
+// Generate basic humanoid motion for SFM skeletons that have skin weights
+// but no authored animation sequences. This animates existing bones; it does
+// not invent skin weights for a rigid, unrigged mesh.
+function sfmGenerateAnimations(group){
+  const found=[];
+  group.traverse(o=>{if(o.isBone)found.push(o);});
+  const classify=name=>{
+    const n=String(name||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+    const side=/(left|(^|)l(thigh|calf|foot|upperarm|forearm|hand))|bip01l/.test(n)?-1:
+      /(right|(^|)r(thigh|calf|foot|upperarm|forearm|hand))|bip01r/.test(n)?1:0;
+    if(/thigh|upleg|upperleg|femur/.test(n))return {kind:'leg',side:side||1};
+    if(/calf|shin|lowerleg/.test(n))return {kind:'calf',side:side||1};
+    if(/foot|ankle|toe/.test(n))return {kind:'foot',side:side||1};
+    if(/upperarm|clavicle|shoulder/.test(n))return {kind:'arm',side:side||1};
+    if(/forearm|lowerarm|elbow/.test(n))return {kind:'forearm',side:side||1};
+    if(/hand|wrist/.test(n))return {kind:'hand',side:side||1};
+    if(/spine|chest|torso/.test(n))return {kind:'spine',side:0};
+    if(/neck|head/.test(n))return {kind:'head',side:0};
+    if(/hip|pelvis|root/.test(n))return {kind:'hips',side:0};
+    return null;
+  };
+  const bones=found.map(b=>({bone:b,part:classify(b.name)})).filter(x=>x.part);
+  if(bones.length<2)return {clips:[],bones:found.length,recognized:bones.length};
+  const make=(name,duration,pose)=>{
+    const tracks=[];
+    for(const {bone,part} of bones){
+      const {kind,side}=part, base=bone.quaternion.clone();
+      const axis=kind==='spine'||kind==='head'?new THREE.Vector3(0,0,1):new THREE.Vector3(1,0,0);
+      const phase=side<0?0:side>0?Math.PI:0;
+      const times=[0,duration*.25,duration*.5,duration*.75,duration];
+      const values=[];
+      for(let i=0;i<times.length;i++){
+        const t=i/4*Math.PI*2, swing=Math.sin(t+phase);
+        let angle=0;
+        if(pose==='idle'){
+          if(kind==='spine')angle=Math.sin(t)*.018;
+          if(kind==='head')angle=Math.sin(t+.5)*.012;
+        } else if(pose==='walk'||pose==='run'){
+          const amp=pose==='run'?0.72:0.48;
+          if(kind==='leg')angle=swing*amp;
+          if(kind==='calf')angle=Math.max(0,-swing)*amp*.85;
+          if(kind==='foot')angle=Math.max(0,swing)*amp*.18;
+          if(kind==='arm')angle=-swing*amp*.72;
+          if(kind==='forearm')angle=Math.max(0,swing)*amp*.22;
+          if(kind==='spine')angle=Math.sin(t*2)*.035;
+          if(kind==='head')angle=Math.sin(t*2)*.012;
+        } else if(pose==='jump'){
+          if(kind==='leg')angle=-.42;
+          if(kind==='calf')angle=.72;
+          if(kind==='foot')angle=-.22;
+          if(kind==='arm')angle=side===0?-.8:-.95;
+          if(kind==='forearm')angle=-.25;
+          if(kind==='spine')angle=-.08;
+        }
+        const q=base.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis,angle));
+        values.push(q.x,q.y,q.z,q.w);
+      }
+      tracks.push(new THREE.QuaternionKeyframeTrack(bone.name+'.quaternion',times,values));
+    }
+    return new THREE.AnimationClip(name,duration,tracks);
+  };
+  return {clips:[make('SFM Generated Idle',2.4,'idle'),make('SFM Generated Walk',.95,'walk'),make('SFM Generated Run',.62,'run'),make('SFM Generated Jump',.8,'jump')],bones:found.length,recognized:bones.length};
+}
 async function sfmBuildAvatar(group,name){
   const stand=new THREE.Group(),inner=new THREE.Group(),root=new THREE.Group();
   // Source Engine uses Z-up; the game and Three.js character space use Y-up.
@@ -4360,7 +4423,15 @@ async function sfmBuildAvatar(group,name){
     for(const m of [].concat(o.material||[]))if(m){m.side=THREE.DoubleSide;m.needsUpdate=true;}
   });
   avatarClear();
-  Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:[],modelName:name,current:null,air:0,land:0});
+  const generated=sfmGenerateAnimations(group);
+  Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:generated.clips,modelName:name,current:null,air:0,land:0});
+  if(generated.clips.length){
+    avatar.mixer=new THREE.AnimationMixer(group);
+    avatar.actions=buildActions(avatar.mixer,avatar.clips,name);
+    avatar.current=avatar.actions.idle;
+    avatar.current?.play();
+    avatar.mixer.update(0);
+  }
   // Automatically keep modular armor/clothing out of the default character,
   // but retain it in the skeleton and wardrobe so it can be enabled later.
   const detected=[];
@@ -4378,7 +4449,10 @@ async function sfmBuildAvatar(group,name){
     console.info('[SFM] Auto-detected modular clothing:',[...new Set(detected)]);
   }
   showAnimPicks();avatarAttach();
-  console.info('[SFM] Imported',name,{skinnedMeshes:skinned,bones,animations:0});
+  const status=generated.clips.length?'generated basic idle/walk/run/jump animations':'no compatible humanoid bones found; model remains static';
+  console.info('[SFM] Imported',name,{skinnedMeshes:skinned,bones,recognizedBones:generated.recognized,animations:generated.clips.length,status});
+  if(!skinned)toast('SFM model has no weighted mesh. It cannot bend until it is rigged.');
+  else if(!generated.clips.length)toast('SFM skeleton found, but its bone names could not be mapped for automatic animation.');
 }
 async function sfmLoadRecord(record){
   const files=(record.assets||[]).map(a=>new File([a.data],a.name,{type:a.type||'',lastModified:a.lastModified||Date.now()}));
