@@ -75,7 +75,7 @@ jobs:
                   var start = new ProcessStartInfo();
                   start.FileName = cefExe;
                   start.WorkingDirectory = Path.GetDirectoryName(cefExe);
-                  start.Arguments = "\\\"--url=" + url + "\\\"" + extra;
+                  start.Arguments = "--url=" + url + extra;
                   start.UseShellExecute = false;
                   Process.Start(start);
               }
