@@ -17,10 +17,15 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Check game file
+      - name: Check HTML game and SFM folder importer
         shell: pwsh
         run: |
-          if (!(Test-Path "game/Duck-and-Demolish.html") -and !(Test-Path "game/index.html")) { throw "Missing game/Duck-and-Demolish.html or game/index.html." }
+          $game = "game/Duck-and-Demolish.html"
+          if (!(Test-Path $game)) { throw "Missing standalone HTML game: $game" }
+          $html = Get-Content $game -Raw
+          foreach ($feature in @("Import SFM model folder", "resolveSfmAssetPath", ".vvd", ".vtx", ".vtf", ".vmt")) {
+            if (!$html.Contains($feature)) { throw "HTML game is missing required SFM importer feature: $feature" }
+          }
       - name: Get official CEF sample project
         run: git clone --depth 1 https://github.com/chromiumembedded/cef-project.git cef-project
       - name: Skip optional clang-format download
@@ -104,8 +109,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake git python3 libgtk-3-dev libnss3 libasound2
-      - name: Check game file
-        run: test -f game/Duck-and-Demolish.html -o -f game/index.html || (echo "Missing game/Duck-and-Demolish.html or game/index.html." && exit 1)
+      - name: Check HTML game and SFM folder importer
+        run: |
+          test -f game/Duck-and-Demolish.html || (echo "Missing standalone HTML game." && exit 1)
+          grep -q "Import SFM model folder" game/Duck-and-Demolish.html
+          grep -q "resolveSfmAssetPath" game/Duck-and-Demolish.html
+          grep -qi "\\.vtx" game/Duck-and-Demolish.html
+          grep -qi "\\.vtf" game/Duck-and-Demolish.html
       - name: Get official CEF sample project
         run: git clone --depth 1 https://github.com/chromiumembedded/cef-project.git cef-project
       - name: Configure CEF
