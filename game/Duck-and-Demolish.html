@@ -3934,7 +3934,7 @@ async function useModel(file){
 }
 modelSelect.onchange = async ()=>{
   const name = modelSelect.value;
-  try { await useModel(name ? (await modelList()).find(m=>m.name === name) : null); toast(name ? name + ': ' + rigReport() : 'Now playing as the bean'); }
+  try { const item=name?(await modelList()).find(m=>m.name===name):null; if(item?.type==='sfm'){ await sfmLoadRecord(item); toast(name+': SFM player model loaded'); } else { await useModel(item); toast(name ? name + ': ' + rigReport() : 'Now playing as the bean'); } }
   catch (err){ console.error(err); toast('Could not load that model'); }
   modelSelect.blur(); showModels();
 };
@@ -4261,51 +4261,50 @@ async function sfmBuildAvatar(group,name){
   Object.assign(avatar,{root,stand,inner,mixer:null,actions:{},model:group,clips:[],modelName:name,current:null,air:0,land:0});
   showAnimPicks(); avatarAttach();
 }
-sfmFolderInput.onchange=async()=>{
-  const picked=[...sfmFolderInput.files]; sfmFolderInput.value='';
-  if(!picked.length)return;
-  sfmFolderBtn.disabled=true; sfmFolderBtn.textContent='Loading SFM model…';
+async function sfmLoadRecord(record){
+  const files=(record.assets||[]).map(a=>new File([a.data],a.name,{type:a.type||'',lastModified:a.lastModified||Date.now()}));
+  for(let i=0;i<files.length;i++) Object.defineProperty(files[i],'webkitRelativePath',{value:record.assets[i].path});
+  const byPath=new Map(),byName=new Map(),kinds={mdl:[],vvd:[],vtx:[],vtf:[],vmt:[],other:[]};
+  for(let i=0;i<files.length;i++){
+    const file=files[i],path=sfmCleanPath(record.assets[i].path),base=path.split('/').pop();
+    byPath.set(path,file); const arr=byName.get(base)||[];arr.push(file);byName.set(base,arr);
+    const ext=base.split('.').pop(); if(kinds[ext])kinds[ext].push(file);else kinds.other.push(file);
+  }
+  const pack={byPath,byName,kinds,resolve:p=>sfmResolve({byPath,byName},p)}; window.sfmFolderAssets=pack;
+  const mdlFile=kinds.mdl.find(f=>f.name.toLowerCase()===record.mdlName.toLowerCase())||kinds.mdl[0];
+  if(!mdlFile)throw new Error('Saved SFM model has no MDL file.');
+  const path=sfmCleanPath(record.assets[files.indexOf(mdlFile)].path),base=path.replace(/\.mdl$/i,'');
+  const findSuffix=suffix=>byPath.get((base+suffix).toLowerCase());
+  const vvd=findSuffix('.vvd'),vtx=findSuffix('.dx90.vtx')||findSuffix('.dx80.vtx')||findSuffix('.sw.vtx')||findSuffix('.vtx');
+  if(!vvd||!vtx)throw new Error('SFM player model is missing its matching VVD or VTX file.');
+  const runtime=await loadSfmRuntime(),buffers={mdl:await mdlFile.arrayBuffer(),vvd:await vvd.arrayBuffer(),vtx:await vtx.arrayBuffer()};
+  const manager=new THREE.LoadingManager(),urls=new Map(),fakeBase='https://sfm.local/models/'+encodeURIComponent(mdlFile.name.replace(/\.mdl$/i,''));
+  const bind=(suffix,file)=>{const url=URL.createObjectURL(file);urls.set(fakeBase+suffix,url);return url;};
+  bind('.mdl',mdlFile);bind('.vvd',vvd);bind('.dx90.vtx',vtx);manager.setURLModifier(url=>urls.get(url)||url);
   try{
-    const byPath=new Map(),byName=new Map(),kinds={mdl:[],vvd:[],vtx:[],vtf:[],vmt:[],other:[]};
+    const loader=new runtime.SourceModelLoader(manager);
+    const result=await new Promise((resolve,reject)=>loader.load(fakeBase,resolve,undefined,reject));
+    if(!result.group||!result.group.children.length)throw new Error('Source parser returned an empty model.');
+    await sfmApplyMaterials(result.group,result.mdl,pack); await sfmBuildAvatar(result.group,record.name);
+    await storedPut('player',record); localStorage.removeItem('sandbox.useBean');
+  } finally { urls.forEach(URL.revokeObjectURL); }
+}
+sfmFolderInput.onchange=async()=>{
+  const picked=[...sfmFolderInput.files]; sfmFolderInput.value=''; if(!picked.length)return;
+  sfmFolderBtn.disabled=true;sfmFolderBtn.textContent='Loading SFM model…';
+  try{
     const rel=f=>sfmCleanPath(f.webkitRelativePath||f.name).split('/').slice(1).join('/')||sfmCleanPath(f.name);
-    for(const file of picked){
-      const path=rel(file),base=path.split('/').pop();
-      byPath.set(path,file); const arr=byName.get(base)||[];arr.push(file);byName.set(base,arr);
-      const ext=base.split('.').pop();
-      if(ext==='mdl')kinds.mdl.push(file);else if(ext==='vvd')kinds.vvd.push(file);else if(ext==='vtx')kinds.vtx.push(file);else if(ext==='vtf')kinds.vtf.push(file);else if(ext==='vmt')kinds.vmt.push(file);else kinds.other.push(file);
-    }
-    const pack={byPath,byName,kinds,resolve:p=>sfmResolve({byPath,byName},p)};
-    window.sfmFolderAssets=pack;
-    if(!kinds.mdl.length)throw new Error('No .MDL files found in the selected folder.');
-    const runtime=await loadSfmRuntime();
-    let loaded=0; const failures=[];
-    for(const mdlFile of kinds.mdl){
-      const mdlPath=rel(mdlFile),base=mdlPath.replace(/\.mdl$/i,'');
-      const findSuffix=suffix=>byPath.get((base+suffix).toLowerCase());
-      const vvd=findSuffix('.vvd');
-      const vtx=findSuffix('.dx90.vtx')||findSuffix('.dx80.vtx')||findSuffix('.sw.vtx')||findSuffix('.vtx');
-      if(!vvd||!vtx){failures.push(mdlPath+': missing '+(!vvd?'VVD':'VTX'));continue;}
-      try{
-        const buffers={mdl:await mdlFile.arrayBuffer(),vvd:await vvd.arrayBuffer(),vtx:await vtx.arrayBuffer()};
-        const manager=new THREE.LoadingManager();
-        const urls=new Map();
-        const fakeBase='https://sfm.local/models/'+encodeURIComponent(base.split('/').pop());
-        const bind=(suffix,file)=>{const url=URL.createObjectURL(file);urls.set(fakeBase+suffix,url);return url;};
-        bind('.mdl',mdlFile);bind('.vvd',vvd);bind('.dx90.vtx',vtx);
-        manager.setURLModifier(url=>urls.get(url)||url);
-        const loader=new runtime.SourceModelLoader(manager);
-        const result=await new Promise((resolve,reject)=>loader.load(fakeBase,(value)=>resolve(value),undefined,reject));
-        if(!result.group||!result.group.children.length)throw new Error('Parser returned an empty model.');
-        await sfmApplyMaterials(result.group,result.mdl,pack);
-        await sfmBuildAvatar(result.group,mdlFile.name);
-        loaded++; urls.forEach(URL.revokeObjectURL);
-        console.info('[SFM] Imported',mdlPath,{vertices:result.vvd.attributes.position.count,bodyParts:result.vtx.bodyParts.length});
-        break;
-      }catch(err){console.error('[SFM] Model import failed:',mdlPath,err);failures.push(mdlPath+': '+(err.message||err));}
-    }
-    if(!loaded)throw new Error(failures.join(' | ')||'No compatible model could be loaded.');
-    toast('Imported '+loaded+' Source model. Geometry loaded; VMT base textures decoded when available.');
-    if(failures.length)console.warn('[SFM] Skipped models:',failures);
+    const assets=await Promise.all(picked.map(async file=>({name:file.name,path:rel(file),type:file.type,lastModified:file.lastModified,data:await file.arrayBuffer()})));
+    const mdl=assets.find(a=>a.name.toLowerCase().endsWith('.mdl'));
+    if(!mdl)throw new Error('No .MDL file found. Select the model folder containing MDL, VVD and VTX files.');
+    const record={type:'sfm',name:mdl.name.replace(/\.mdl$/i,''),mdlName:mdl.name,assets};
+    await sfmLoadRecord(record);
+    const list=(await modelList()).filter(m=>m.name!==record.name);
+    await storedPut('models',[...list,record]);
+    await storedPut('player',record);
+    await dressUp();await showModels();
+    modelSelect.value=record.name;
+    toast('SFM model added to Player Model Library: '+record.name);
   }catch(err){console.error('[SFM import]',err);toast('SFM import failed: '+(err.message||err));}
   finally{sfmFolderBtn.disabled=false;sfmFolderBtn.textContent='Import SFM model folder';}
 };
@@ -4318,13 +4317,12 @@ function bundledAvatar(){
   return {name:b.name, data:Uint8Array.from(atob(b.data), c=>c.charCodeAt(0)).buffer};
 }
 let avatarDone; const avatarReady = new Promise(done=>{ avatarDone = done; });
-const loadSavedAvatar = ()=>avatarStore('readonly', s=>s.get('player')).catch(()=>null).then(saved=>saved || bundledAvatar()).then(f=>f && avatarUse(f.name, f.data, f.files).then(async ()=>{
-  refreshActions();
-  const more = await avatarStore('readonly', s=>s.get('anims'));
-  if (more) await addAnimations(more);
-  showModels();
-  await dressUp();
-})).catch(()=>{});
+const loadSavedAvatar = ()=>avatarStore('readonly', s=>s.get('player')).catch(()=>null).then(async f=>{
+  f=f||bundledAvatar(); if(!f)return;
+  if(f.type==='sfm'){ await sfmLoadRecord(f); }
+  else { await avatarUse(f.name,f.data,f.files); refreshActions(); const more=await avatarStore('readonly',s=>s.get('anims')); if(more)await addAnimations(more); }
+  showModels(); await dressUp();
+}).catch(err=>console.warn('[Avatar] Saved player model could not be restored:',err));
 
 // ---------- Walk mode tools ----------
 const WEAPONS = {
