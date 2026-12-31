@@ -4248,7 +4248,7 @@ async function sfmApplyMaterials(group,mdl,pack){
       if(!cache.has(vtf))cache.set(vtf,await sfmVtfTexture(vtf));
       material.map=cache.get(vtf);material.color?.set(0xffffff);
       material.transparent=/\$translucent\s*["']?\s*["']?1/i.test(source);
-      material.alphaTest=/\$alphatest\s*["']?\s*["']?1/i.test(source)?.5:0;
+      material.alphaTest=/\$alphatest\s*["']?\s*["']?1/i.test(source) ? 0.5 : 0;
       material.side=THREE.DoubleSide;material.needsUpdate=true;
     }catch(err){console.warn('[SFM] Material failed:',texName,err);}
   }
