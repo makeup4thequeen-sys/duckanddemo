@@ -4317,7 +4317,7 @@ sfmFolderInput.onchange=async()=>{
     await storedPut('player',record);
     await dressUp();await showModels();
     modelSelect.value=record.name;
-    toast('SFM model added to Player Model Library: '+record.name);
+    toast('SFM model added: '+record.name+' · '+rigReport());
   }catch(err){console.error('[SFM import]',err);toast('SFM import failed: '+(err.message||err));}
   finally{sfmFolderBtn.disabled=false;sfmFolderBtn.textContent='Import SFM model folder';}
 };
