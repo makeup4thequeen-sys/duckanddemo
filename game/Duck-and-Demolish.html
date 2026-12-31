@@ -1614,6 +1614,21 @@ function forces(){
   }
 }
 
+function attachRagdollFace(head,s,doll){
+  const face = new THREE.Group(); face.position.set(0,0,.315*s); head.mesh.add(face);
+  const eyeMat = new THREE.MeshStandardMaterial({color:0x17131a, roughness:.8});
+  const whiteMat = new THREE.MeshStandardMaterial({color:0xffffff, roughness:.7});
+  const eyes=[];
+  for (const x of [-.105,.105]){
+    const white=new THREE.Mesh(new THREE.SphereGeometry(.052*s,10,8),whiteMat); white.position.set(x*s,.055*s,.008*s); face.add(white);
+    const pupil=new THREE.Mesh(new THREE.SphereGeometry(.027*s,8,6),eyeMat); pupil.position.set(x*s,.055*s,.052*s); face.add(pupil); eyes.push(pupil);
+    const brow=new THREE.Mesh(new THREE.BoxGeometry(.105*s,.018*s,.018*s),eyeMat); brow.position.set(x*s,.125*s,.012*s); face.add(brow);
+  }
+  const mouthMat=new THREE.MeshStandardMaterial({color:0x542b32, roughness:.9});
+  const mouth=new THREE.Mesh(new THREE.TorusGeometry(.052*s,.012*s,6,16,Math.PI),mouthMat);
+  mouth.position.set(0,-.075*s,.025*s); mouth.rotation.z=Math.PI; face.add(mouth);
+  doll.face={face,eyes,mouth,brows:face.children.filter((o,i)=>i===2||i===5)};
+}
 function ragdoll(p,s=1){
   const col = color(), y = (a,b,c)=>V(p.x+a*s,p.y+b*s,p.z+c*s);
   const first = items.length;
@@ -1634,20 +1649,7 @@ function ragdoll(p,s=1){
     joint(torso,ul,y(side*.22,-.57,0)); joint(ul,ll,y(side*.22,-1.27,0));
   }
   const doll = {torso, s, parts:items.slice(first), limp:.4, strength:0, health:100, blood:100, bloodLoss:0, headHits:0, injuries:[], emotion:'calm', dead:false, deathCause:'', face:null};
-  // Simple readable face: eyes, brows and a mouth attached to the head.
-  const face = new THREE.Group(); face.position.set(0,0,.315*s); head.mesh.add(face);
-  const eyeMat = new THREE.MeshStandardMaterial({color:0x17131a, roughness:.8});
-  const whiteMat = new THREE.MeshStandardMaterial({color:0xffffff, roughness:.7});
-  const eyes=[];
-  for (const x of [-.105,.105]){
-    const white=new THREE.Mesh(new THREE.SphereGeometry(.052*s,10,8),whiteMat); white.position.set(x*s,.055*s,.008*s); face.add(white);
-    const pupil=new THREE.Mesh(new THREE.SphereGeometry(.027*s,8,6),eyeMat); pupil.position.set(x*s,.055*s,.052*s); face.add(pupil); eyes.push(pupil);
-    const brow=new THREE.Mesh(new THREE.BoxGeometry(.105*s,.018*s,.018*s),eyeMat); brow.position.set(x*s,.125*s,.012*s); face.add(brow);
-  }
-  const mouthMat=new THREE.MeshStandardMaterial({color:0x542b32, roughness:.9});
-  const mouth=new THREE.Mesh(new THREE.TorusGeometry(.052*s,.012*s,6,16,Math.PI),mouthMat);
-  mouth.position.set(0,-.075*s,.025*s); mouth.rotation.z=Math.PI; face.add(mouth);
-  doll.face={face,eyes,mouth,brows:face.children.filter((o,i)=>i===2||i===5)};
+  attachRagdollFace(head,s,doll);
   head.head = true; [3,7].forEach(i=>doll.parts[i].arm = true); [4,5,8,9].forEach(i=>doll.parts[i].leg = true);
   // sleeping parts don't wake their neighbours, which left dolls stuck to the floor
   doll.parts.forEach(i=>{ i.body.allowSleep = false; i.doll = doll; });
@@ -1663,8 +1665,7 @@ function medicalEmotion(d){
 }
 function updateMedical(dt){
   for(const d of dolls){
-    if(d.dead) continue;
-    if(d.bloodLoss>0){
+    if(!d.dead && d.bloodLoss>0){
       d.bloodLoss=Math.min(100,d.bloodLoss+dt*.65);
       d.blood=Math.max(0,100-d.bloodLoss);
       if(d.bloodLoss>=100 || d.blood<=0){
@@ -5791,7 +5792,7 @@ function snapshot(list){
       else Object.assign(d,{type:'rod', dist:c.distance});
       return d;
     }),
-    dolls: dolls.filter(d=>d.parts.every(i=>idx.has(i))).map(d=>({s:d.s, torso:idx.get(d.torso), parts:d.parts.map(i=>idx.get(i))}))
+    dolls: dolls.filter(d=>d.parts.every(i=>idx.has(i))).map(d=>({s:d.s, torso:idx.get(d.torso), parts:d.parts.map(i=>idx.get(i)), health:d.health??100, blood:d.blood??100, bloodLoss:d.bloodLoss??0, headHits:d.headHits??0, injuries:d.injuries??[], emotion:d.emotion??'calm', dead:d.dead??false, deathCause:d.deathCause??''}))
   };
 }
 function restore(data, off=[0,0,0]){
@@ -5829,8 +5830,12 @@ function restore(data, off=[0,0,0]){
     link_.line.visible=l.vis; link_.line.frustumCulled=false; scene.add(link_.line); links.push(link_);
   }
   for (const d of data.dolls){
-    const doll={s:d.s, torso:made[d.torso], parts:d.parts.map(i=>made[i]), limp:.4, strength:0};
-    doll.parts.forEach(i=>i.doll=doll); dolls.push(doll);
+    const doll={s:d.s, torso:made[d.torso], parts:d.parts.map(i=>made[i]), limp:.4, strength:0, health:d.health??100, blood:d.blood??100, bloodLoss:d.bloodLoss??0, headHits:d.headHits??0, injuries:Array.isArray(d.injuries)?d.injuries:[], emotion:d.emotion??'calm', dead:d.dead??false, deathCause:d.deathCause??'', face:null};
+    const head=doll.parts[1];
+    if(head){ head.head=true; attachRagdollFace(head,d.s,doll); }
+    [3,7].forEach(i=>{if(doll.parts[i]) doll.parts[i].arm=true;});
+    [4,5,8,9].forEach(i=>{if(doll.parts[i]) doll.parts[i].leg=true;});
+    doll.parts.forEach(i=>{i.doll=doll; i.body.allowSleep=false;}); dolls.push(doll);
   }
   made.forEach((it,i)=>{ if (data.items[i].frozen && items.includes(it)) freeze(it); });
   wake(); return made;
