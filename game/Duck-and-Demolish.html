@@ -1656,7 +1656,7 @@ function ragdoll(p,s=1){
   dolls.push(doll);
   return doll;
 }
-let inspectedDoll=null;
+let inspectedDoll=null, medicalRefresh=0;
 function medicalEmotion(d){
   if(d.dead) return 'DECEASED';
   if(d.bloodLoss>55) return 'PANICKED';
@@ -1682,7 +1682,10 @@ function updateMedical(dt){
     }
   }
   if(inspectedDoll && !dolls.includes(inspectedDoll)) closeMedical();
-  else if(inspectedDoll) renderMedical();
+  else if(inspectedDoll){
+    medicalRefresh+=dt;
+    if(medicalRefresh>=.2){ medicalRefresh=0; renderMedical(); }
+  }
 }
 function ensureMedicalUI(){
   if(document.getElementById('medicalProfiler')) return;
@@ -1698,7 +1701,7 @@ function renderMedical(){
   p.innerHTML='<button id="medClose">Close</button><h3>Ragdoll Medical Profiler</h3><div class="medrow"><b>Condition</b><b class="'+(d.dead?'bad':'')+'">'+(d.dead?'DECEASED':d.health<35?'CRITICAL':d.health<75?'INJURED':'STABLE')+'</b></div><div class="medrow"><span>Health</span><b>'+Math.round(d.health)+'/100</b></div><div class="medbar"><i style="width:'+d.health+'%"></i></div><div class="medrow"><span>Blood volume</span><b>'+Math.round(d.blood)+'/100</b></div><div class="medbar"><i style="width:'+d.blood+'%;background:#d94b59"></i></div><div class="medrow"><span>Blood loss</span><b>'+Math.round(d.bloodLoss)+'%</b></div><div class="medrow"><span>Head impacts</span><b>'+d.headHits+'</b></div><div class="medrow"><span>Emotion</span><b>'+medicalEmotion(d)+'</b></div><div class="medrow"><span>Cause of death</span><b>'+(d.deathCause||'—')+'</b></div><h3 style="margin-top:12px">Injury history</h3>'+injury;
   p.querySelector('#medClose').onclick=closeMedical; p.hidden=false;
 }
-function inspectRagdoll(d){inspectedDoll=d;renderMedical();}
+function inspectRagdoll(d){inspectedDoll=d;medicalRefresh=0;renderMedical();}
 // Spawnable challenger: a blue ragdoll with a glowing visor, with voice lines
 function challengerRagdoll(p, s=1){
   const d = ragdoll(p, s);
