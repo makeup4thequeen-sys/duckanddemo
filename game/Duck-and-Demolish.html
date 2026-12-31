@@ -4301,6 +4301,8 @@ sfmFolderInput.onchange=async()=>{
     await sfmLoadRecord(record);
     const list=(await modelList()).filter(m=>m.name!==record.name);
     await storedPut('models',[...list,record]);
+    const savedModels=await storedGet('models');
+    if(!savedModels?.some(m=>m.type==='sfm'&&m.name===record.name)) throw new Error('The model loaded, but browser storage could not save it to the Player Model Library. Check available site storage space.');
     await storedPut('player',record);
     await dressUp();await showModels();
     modelSelect.value=record.name;
