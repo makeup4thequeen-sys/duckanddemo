@@ -4513,8 +4513,8 @@ async function sfmApplyMaterials(group,mdl,pack){
     if(vmt){
       try{
         source=await vmt.text();
-        const match=source.match(/\\$basetexture\\s*["']?\\s*([^\\s"'}]+)/i);
-        if(match)raw=match[1].replace(/\\\\/g,'/').replace(/^\/+|\.vtf$/gi,'');
+        const match=source.match(/\$basetexture\s*["']?\s*([^\s"'}]+)/i);
+        if(match)raw=match[1].replace(/\\/g,'/').replace(/^\/+|\.vtf$/gi,'');
       }catch(err){console.warn('[SFM] Could not read VMT:',vmt.name,err);}
     }else missingVmt++;
     // A few SFM exports omit VMT files but retain a same-named VTF.
@@ -4527,8 +4527,8 @@ async function sfmApplyMaterials(group,mdl,pack){
     try{
       material.map=await loadTexture(vtf);
       material.color?.set(0xffffff);
-      material.transparent=/\\$translucent\\s*["']?\\s*["']?1/i.test(source);
-      material.alphaTest=/\\$alphatest\\s*["']?\\s*["']?1/i.test(source)?0.5:0;
+      material.transparent=/\$translucent\s*["']?\s*["']?1/i.test(source);
+      material.alphaTest=/\$alphatest\s*["']?\s*["']?1/i.test(source)?0.5:0;
       material.side=THREE.DoubleSide;material.needsUpdate=true;applied++;
     }catch(err){console.warn('[SFM] Material failed:',texName,err);}
   }
