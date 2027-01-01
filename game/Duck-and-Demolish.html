@@ -2001,6 +2001,7 @@ const TOOLS = {
   quake2:['Quake-Quake','Tap a target: the air cracks, then the ground splits apart.'],
   smash:['Smash','Tap a target: wind gathers, then one punch blows the sky open.'],
   runthrough:['Run Through','Tap a ragdoll. A flying bruiser drives his whole arm through it.'],
+  todo:['Boogie Woogie: Black Flash','Tap a ragdoll. Aoi Todo rushes in, claps, launches it, then lands a Black Flash finisher.'],
   puppet:['Puppet Master','Tap a ragdoll. Strings from the sky make it dance, then swing it into everything.'],
   pinball:['Human Pinball','Tap a ragdoll. It ricochets between bumpers and racks up points.'],
   abduct:['Abduction','Tap a ragdoll. A saucer takes it, and it does not come back quite the same.'],
@@ -7746,7 +7747,82 @@ function tickRunThrough(u, t, dt){
   endAt(u, t, 16.5);
 }
 
-const DOLL_ULTS = {runthrough:runThrough, puppet:puppetMaster, pinball:humanPinball, abduct:abduction};
+// Boogie Woogie: Todo's close-range assault, ending in a Black Flash.
+function buildTodoFighter(){
+  const g = new THREE.Group(), skin = solid(0xb87958,.08), uniform = solid(0x20252c,.12), trim = solid(0x11151b,.05), hair = solid(0x17191e,.08), glow = glowMat(0x35dfff,.95);
+  const ball=(parent,mat,x,y,z,sx,sy,sz)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(1,18,14),mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);parent.add(m);return m;};
+  const limb=(parent,mat,a,b,r1,r2)=>{const A=V(...a),B=V(...b),d=B.clone().sub(A),m=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,d.length(),12),mat);m.position.copy(A).add(B).multiplyScalar(.5);m.quaternion.setFromUnitVectors(V(0,1,0),d.normalize());parent.add(m);ball(parent,mat,...a,r1,r1,r1);ball(parent,mat,...b,r2,r2,r2);return m;};
+  ball(g,uniform,0,2.05,0,.78,.88,.43);
+  ball(g,uniform,0,2.72,0,.83,.28,.46);
+  ball(g,skin,0,3.13,0,.43,.48,.4);
+  ball(g,hair,0,3.48,-.03,.46,.23,.43);
+  for(let i=0;i<7;i++) ball(g,hair,(i-3)*.12,3.34,.28,.11,.2,.12);
+  ball(g,trim,0,2.15,.43,.45,.16,.035);
+  for(const side of [-1,1]){
+    ball(g,uniform,side*.78,2.55,0,.22,.34,.3);
+    limb(g,uniform,[side*.62,2.62,0],[side*.88,1.92,.02],.24,.2);
+    limb(g,uniform,[side*.88,1.92,.02],[side*1.02,1.27,.2],.2,.17);
+    ball(g,skin,side*1.02,1.2,.2,.2,.2,.2);
+    limb(g,uniform,[side*.32,1.42,0],[side*.36,.72,0],.29,.23);
+    limb(g,uniform,[side*.36,.72,0],[side*.38,.12,.03],.23,.18);
+    ball(g,trim,side*.38,.05,.08,.27,.13,.38);
+  }
+  // A distinctive dark undercut and heavy, squared silhouette.
+  ball(g,hair,-.3,3.22,-.08,.16,.34,.34); ball(g,hair,.3,3.22,-.08,.16,.34,.34);
+  g.userData.glow=glow;
+  return g;
+}
+function boogieWoogie(d){
+  const u=startDollScene('boogie',d,tickBoogie); if(!u)return;
+  u.todo=keep(u,buildTodoFighter()); u.todo.visible=false;
+  u.rings=Array.from({length:4},(_,i)=>keep(u,new THREE.Mesh(new THREE.TorusGeometry(1,.045,8,64),glowMat([0x35dfff,0xffffff,0x8b5cff,0x35dfff][i],.0))));
+  u.slashes=Array.from({length:12},(_,i)=>keep(u,new THREE.Mesh(new THREE.BoxGeometry(.08,.08,1),glowMat(i%2?0xffffff:0x35dfff,0))));
+  u.claps=0; u.blow=()=>{
+    const at=V().copy(d.torso.body.position);
+    flashNow(); explode(at,18,34); digCrater(u.p,9,2); jaronaBurst(at,90,22); boom(); camShake=4;
+    partsOf(d).forEach(it=>{if(it===d.torso)return;it.body.wakeUp();it.body.velocity.set((it.body.position.x-at.x)*2,18+Math.random()*12,(it.body.position.z-at.z)*2);});
+  };
+  sfx('tornado'); award('Clap back');
+}
+function tickBoogie(u,t,dt){
+  const d=u.doll,p=u.p,face=u.dir.clone().negate(),right=V(-face.z,0,face.x),scale=d.s*1.12;
+  const approach=p.clone().addScaledVector(face,-7).add(V(0,0,0));
+  const target=p.clone().add(V(0,3.1,0));
+  const lift=smooth((t-5.1)/1.25), slam=smooth((t-10.7)/.45);
+  target.y+=12*lift*(1-slam)-2.1*slam;
+  const fighter=u.todo;
+  fighter.visible=t>.55&&t<12.8; fighter.scale.setScalar(scale);
+  let fp=approach.clone().add(V(0,0,0));
+  if(t>1.3) fp.lerp(p.clone().addScaledVector(face,-1.8),smooth((t-1.3)/1.7));
+  if(t>5.1) fp.lerp(p.clone().addScaledVector(face,-1.1).add(V(0,2.5+12*lift,0)),smooth((t-5.1)/1.1));
+  if(t>10.7) fp.y-=12*slam;
+  fighter.position.copy(fp); fighter.rotation.y=Math.atan2(face.x,face.z);
+  if(t>3.05&&t<4.1){fighter.rotation.z=Math.sin(t*24)*.08;}
+  if(!u.done&&dt&&items.includes(d.torso)){
+    d.limp=2;
+    if(t<5.1) steer(d.torso,target,7);
+    else if(t<10.7){const pulse=Math.sin((t-5.1)*19);steer(d.torso,target.clone().addScaledVector(right,pulse*1.4),11);}
+    else {const b=d.torso.body;b.position.set(target.x,target.y,target.z);b.velocity.set(0,0,0);b.angularVelocity.set(0,0,0);b.wakeUp();}
+  }
+  // Clap shockwaves and rapid impact streaks.
+  if(t>3.1&&t<4.2&&Math.floor(t*5)!==u.claps){u.claps=Math.floor(t*5);sfx('click');}
+  u.rings.forEach((r,i)=>{const age=t-(3.1+i*.22);r.visible=age>=0&&age<.7;r.position.copy(p).add(V(0,2.4,0));r.rotation.set(Math.PI/2,0,0);r.scale.setScalar(.7+age*12);r.material.opacity=Math.max(0,.9-age*1.3);});
+  u.slashes.forEach((m,i)=>{const age=t-(5.25+i*.23);m.visible=age>=0&&age<.2;m.position.copy(target).add(V((i%3-1)*.9,Math.sin(i*2)*.7,(i%4-1.5)*.6));m.rotation.set(i*.7,t*3+i,0);m.scale.z=2+age*9;});
+  if(t>5.12&&!u.struck){u.struck=true;flashNow();thud(1);boom();camShake=2.2;jaronaBurst(target,30,12);}
+  if(t>10.68&&!u.blackFlash){u.blackFlash=true;flashNow();explode(target,11,26);camShake=4;thud(1.5);boom();for(let i=0;i<18;i++)mote(target.clone().add(V((Math.random()-.5)*5,(Math.random()-.5)*5,(Math.random()-.5)*5)),target.clone(),i%2?0x35dfff:0x160b25,.9);}
+  darken(u,.55*smooth(t/1.2)*(1-smooth((t-13.8)/1.4)));
+  caption(t>2.8&&t<4.4?'BOOGIE WOOGIE' : t>5&&t<7.3?'BLACK FLASH' : t>10.6&&t<12.6?'黒閃  BLACK FLASH':'');
+  sceneCamera(u,t,[
+    [0,3.1,[-15,3,7,0,0,4],[-12,2,5,0,0,3]],
+    [3.1,5.1,[-8,5,8,0,0,5],[-10,4,7,0,0,5]],
+    [5.1,10.7,[-18,9,10,0,0,8],[-22,11,12,0,0,9]],
+    [10.7,14.8,[-12,6,5,0,0,3],[-18,9,8,0,0,5]]
+  ],0);
+  if(t>=13.8&&!u.done)detonate(u);
+  endAt(u,t,14.8);
+}
+
+const DOLL_ULTS = {runthrough:runThrough, puppet:puppetMaster, pinball:humanPinball, abduct:abduction, todo:boogieWoogie};
 
 const ULT_CAST = {petals, quake2:airQuake, smash:smashPunch, spikes:transmute};
 let susanoo = null;
