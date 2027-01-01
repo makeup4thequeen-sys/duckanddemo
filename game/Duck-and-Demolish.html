@@ -5271,7 +5271,7 @@ const reported = new Set();
 function report(err){
   console.error(err);
   const msg = String(err?.message || err);
-  const match = String(err?.stack||'').match(/(?:\\(|@)([^()\\n]+):(\\d+):(\\d+)/);
+  const match = String(err?.stack||'').match(/(?:\(|@)([^()\n]+):(\d+):(\d+)/);
   window.__duckDiagnostics?.add?.('Game loop error',msg,match?.[1]||'',+(match?.[2]||0),+(match?.[3]||0),err?.stack||'');
   if (!reported.has(msg)){ reported.add(msg); toast('Error (the game keeps running): ' + msg.slice(0,90)); }
 }
