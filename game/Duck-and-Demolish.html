@@ -5271,8 +5271,16 @@ const reported = new Set();
 function report(err){
   console.error(err);
   const msg = String(err?.message || err);
-  const match = String(err?.stack||'').match(/(?:\(|@)([^()\n]+):(\d+):(\d+)/);
-  window.__duckDiagnostics?.add?.('Game loop error',msg,match?.[1]||'',+(match?.[2]||0),+(match?.[3]||0),err?.stack||'');
+  const stackText = String(err?.stack||'');
+  const stackLine = stackText.split('\n').find(line => line.includes('(') || line.includes('@')) || '';
+  const rawLocation = stackLine.includes('(') ? stackLine.slice(stackLine.lastIndexOf('(')+1) : stackLine.slice(stackLine.lastIndexOf('@')+1);
+  const locationText = rawLocation.endsWith(')') ? rawLocation.slice(0,-1) : rawLocation;
+  const lastColon = locationText.lastIndexOf(':');
+  const prevColon = lastColon > 0 ? locationText.lastIndexOf(':',lastColon-1) : -1;
+  const sourceFile = prevColon > 0 ? locationText.slice(0,prevColon) : '';
+  const sourceLine = prevColon > 0 ? Number(locationText.slice(prevColon+1,lastColon)) || 0 : 0;
+  const sourceColumn = lastColon > 0 ? Number(locationText.slice(lastColon+1)) || 0 : 0;
+  window.__duckDiagnostics?.add?.('Game loop error',msg,sourceFile,sourceLine,sourceColumn,err?.stack||'');
   if (!reported.has(msg)){ reported.add(msg); toast('Error (the game keeps running): ' + msg.slice(0,90)); }
 }
 function frame(now){
